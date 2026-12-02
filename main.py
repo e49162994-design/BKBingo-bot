@@ -46,7 +46,7 @@ db = SQLAlchemy(app)
 socketio = SocketIO(app, cors_allowed_origins='*', async_mode='gevent')
 
 TELEGRAM_BOT_TOKEN = os.environ.get(
-    'TELEGRAM_BOT_TOKEN', '8734350453:AAEcn3M7BOk9aHkRhhBU85HJoirIsw82B2I'
+    'TELEGRAM_BOT_TOKEN', '8852306556:AAGCcWI48c-ghqVObl_fsyWN3aendz6sgeg'   
 )
 TELEGRAM_ADMIN_CHAT_ID = os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '')
 ADMIN_SECRET_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
