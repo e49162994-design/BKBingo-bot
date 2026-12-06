@@ -272,7 +272,7 @@
                 <span class="text-xl">🌟</span>
                 <div>
                     <h2 class="text-xs font-black text-amber-400 mb-0.5">እንኳን ወደ BKBINGO PRO በደህና መጡ!</h2>
-                    <p class="text-[10px] text-slate-300 leading-relaxed">ይጫወቱ ያሸንፉ! ለመጫወት እባክዎ ቢያንስ <span class="text-emerald-400 font-bold">10 ብር</span> ዲፖዚት ያድርጉ።</p>
+                    <p class="text-[10px] text-slate-300 leading-relaxed">ይጫወቱ ያሸንፉ! ለመጫወት እባክዎ ቢያንስ <span class="text-emerald-400 font-bold">{{ "{:g}".format(card_price|default(10.0)) }} ብር</span> ዲፖዚት ያድርጉ።</p>
                 </div>
             </div>
         </div>
@@ -391,7 +391,7 @@
 
         <div class="flex justify-between items-center px-1">
             <span class="text-xs font-black text-white">ካርቴላ ይምረጡ (1-500)</span>
-            <span class="text-[11px] font-black text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-lg">ዋጋ: 10 ETB</span>
+            <span class="text-[11px] font-black text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-lg">ዋጋ: {{ "{:g}".format(card_price|default(10.0)) }} ETB</span>
         </div>
 
         <div class="glass-panel p-3 rounded-2xl border border-slate-700/80">
@@ -414,7 +414,7 @@
                     </div>
                 </div>
                 <span class="text-[9px] font-black uppercase px-2 py-1 rounded-lg bg-amber-400/20 text-amber-300 border border-amber-400/40 shrink-0">
-                    90% ደራሽ
+                    {{ prize_share_pct|default(90) }}% ደራሽ
                 </span>
             </div>
         </div>
@@ -491,7 +491,7 @@
                 <!-- ✨ Promo Poster Below Drawn Numbers -->
                 <div class="live-promo-poster rounded-2xl p-2.5 text-center space-y-2">
                     <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/45 text-[8px] font-black text-amber-300 uppercase tracking-wider">
-                        👑 90% ደራሽ
+                        👑 {{ prize_share_pct|default(90) }}% ደራሽ
                     </div>
 
                     <div class="w-9 h-9 mx-auto rounded-xl bg-gradient-to-tr from-amber-400 via-yellow-300 to-orange-500 text-slate-950 flex items-center justify-center font-black text-base shadow-lg">
@@ -627,10 +627,10 @@
                 <button onclick="closeRulesModal()" class="text-slate-400 hover:text-white font-bold text-base cursor-pointer">✕</button>
             </div>
             <div class="space-y-2 text-[11px] text-slate-300 leading-relaxed max-h-[220px] overflow-y-auto pr-1">
-                <p>1. <b>ካርቴላ መግዛት:</b> በእያንዳንዱ ዙር ከ1 እስከ 2 ካርቴላዎች መምረጥ ይቻላል (የአንዱ ዋጋ 10 ብር ነው።)</p>
-                <p>2. <b>ዲፖዚት:</b> ለመጫወት ቢያንስ 10 ብር እና ከዚያ በላይ ዲፖዚት ማድረግ ግዴታ ነው።</p>
+                <p>1. <b>ካርቴላ መግዛት:</b> በእያንዳንዱ ዙር ከ1 እስከ 2 ካርቴላዎች መምረጥ ይቻላል (የአንዱ ዋጋ {{ "{:g}".format(card_price|default(10.0)) }} ብር ነው።)</p>
+                <p>2. <b>ዲፖዚት:</b> ለመጫወት ቢያንስ {{ "{:g}".format(card_price|default(10.0)) }} ብር እና ከዚያ በላይ ዲፖዚት ማድረግ ግዴታ ነው።</p>
                 <p>3. <b>አሸናፊነት:</b> ቁጥሮቹ ሲጠሩ በመጀመሪያ መስመር (Row)፣ ዓምድ (Column)፣ ዲያጎናል (Diagonal) <b>ወይም አራት ኮርነር (Four Corners)</b> ሙሉ ፊት የሚሞላ ተጫዋች አሸናፊ ይሆናል።</p>
-                <p>4. <b>ሽልማት:</b> አሸናፊው ከተሰበሰበው ጠቅላላ ገቢ 90% ደራሽ ይወስዳል።</p>
+                <p>4. <b>ሽልማት:</b> አሸናፊው ከተሰበሰበው ጠቅላላ ገቢ {{ prize_share_pct|default(90) }}% ደራሽ ይወስዳል።</p>
             </div>
             <button onclick="closeRulesModal()" class="w-full mt-3 py-2.5 bg-indigo-500 text-slate-950 font-black text-xs rounded-xl cursor-pointer">እሺ (OK)</button>
         </div>
@@ -716,10 +716,10 @@
             </div>
             <div class="space-y-3 text-left">
                 <div class="mb-3">
-                    <label class="form-label text-white text-[10px] font-semibold mb-1 block">የክፍያ አማራጭ (Merchant Code: 609446)</label>
+                    <label class="form-label text-white text-[10px] font-semibold mb-1 block">የክፍያ አማራጭ (Merchant Code: {{ telebirr_code|default('609446') }})</label>
                     <select id="deposit-method" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white font-bold">
-                        <option value="Telebirr Merchant">Telebirr Merchant (ኮድ: 609446)</option>
-                        <option value="CBE Merchant">CBE Merchant (ቁጥር: 901389)</option>
+                        <option value="Telebirr Merchant">Telebirr Merchant (ኮድ: {{ telebirr_code|default('609446') }})</option>
+                        <option value="CBE Merchant">CBE Merchant (ቁጥር: {{ cbe_code|default('901389') }})</option>
                     </select>
                 </div>
                 <input type="number" id="deposit_amount" placeholder="የሚጫኑትን መጠን (ETB) ያስገቡ" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white">
@@ -755,7 +755,7 @@
                     <option value="CBE">Commercial Bank of Ethiopia (ንግድ ባንክ)</option>
                 </select>
                 <input type="text" id="withdraw-account" placeholder="የሂሳብ/ስልክ ቁጥር" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white">
-                <input type="number" id="withdraw-amount" placeholder="የሚወጣው መጠን (ETB - ቢያንስ 100 ብር)" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white">
+                <input type="number" id="withdraw-amount" placeholder="የሚወጣው መጠን (ETB - ቢያንስ {{ "{:g}".format(min_withdraw|default(100.0)) }} ብር)" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs text-white">
                 <button onclick="submitWithdraw()" class="w-full py-3 bg-amber-500 text-slate-950 font-black text-xs rounded-xl cursor-pointer">ጥያቄ ላክ</button>
             </div>
         </div>
@@ -829,6 +829,7 @@
 
     <script>
         const NEXT_ROUND_COUNTDOWN_SECONDS = 5;
+        const MIN_WITHDRAW_CLIENT = Number({{ min_withdraw|default(100.0) }});
 
         let soundEnabled = false;
         let audioCtx = null;
@@ -1368,6 +1369,12 @@
 
         socket.on('receive_broadcast', (data) => {
             alert("📢 አዲስ ማስታወቂያ ከአድሚን:\n\n" + (data.text || ''));
+        });
+
+        socket.on('error_msg', (data) => {
+            if (data && data.msg) {
+                alert(data.msg);
+            }
         });
 
         function switchAuthMode(mode) {
@@ -1911,8 +1918,8 @@
                 return alert("⚠️ እባክዎ ትክክለኛ የገንዘብ መጠን እና አካውንት/ስልክ ቁጥር ያስገቡ!");
             }
 
-            if (amount < 100) {
-                return alert("⚠️ ዝቅተኛው የማውጣት (Withdrawal) መጠን 100 ብር እና ከዚያ በላይ መሆን አለበት!");
+            if (amount < MIN_WITHDRAW_CLIENT) {
+                return alert(`⚠️ ዝቅተኛው የማውጣት (Withdrawal) መጠን ${MIN_WITHDRAW_CLIENT} ብር እና ከዚያ በላይ መሆን አለበት!`);
             }
 
             socket.emit('request_withdrawal', {
