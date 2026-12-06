@@ -3,25 +3,22 @@ from gevent import monkey
 monkey.patch_all()
 
 from datetime import datetime
-import hashlib
-import hmac
-import json
 import os
 import random
 import re
 import threading
 import time
-import urllib.parse
-
-from flask import Flask, flash, jsonify, redirect, render_template, request, session, url_for
-from flask_mail import Mail, Message
+import traceback
+import base64
+import json
+from flask import Flask, jsonify, render_template, request, redirect, url_for, session, flash
 from flask_socketio import SocketIO, emit
 from flask_sqlalchemy import SQLAlchemy
-import requests
 import sqlalchemy as sa
 from sqlalchemy import func
+import requests
 import urllib3
-from werkzeug.security import check_password_hash, generate_password_hash
+from flask_mail import Mail, Message
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -34,7 +31,10 @@ app.config['MAIL_PORT'] = int(os.environ.get('MAIL_PORT', 587))
 app.config['MAIL_USE_TLS'] = os.environ.get('MAIL_USE_TLS', 'true').lower() == 'true'
 app.config['MAIL_USERNAME'] = os.environ.get('EMAIL_USER', 'your_email@gmail.com')
 app.config['MAIL_PASSWORD'] = os.environ.get('EMAIL_PASS', 'your_app_password')
-app.config['MAIL_DEFAULT_SENDER'] = os.environ.get('EMAIL_USER', 'your_email@gmail.com')
+app.config['MAIL_DEFAULT_SENDER'] = (
+    os.environ.get('MAIL_DEFAULT_SENDER')
+    or os.environ.get('EMAIL_USER', 'your_email@gmail.com')
+)
 
 mail = Mail(app)
 
@@ -44,94 +44,51 @@ if database_url.startswith('postgres://'):
 
 app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
-    'pool_pre_ping': True,
-    'pool_recycle': 300,
-}
 
 db = SQLAlchemy(app)
 socketio = SocketIO(app, cors_allowed_origins='*', async_mode='gevent')
 
-TELEGRAM_BOT_TOKEN = os.environ.get(
-    'TELEGRAM_BOT_TOKEN', '8852306556:AAGCcWI48c-ghqVObl_fsyWN3aendz6sgeg'
-)
+# Bot, Admin & Payment Environment Config
+TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
 TELEGRAM_ADMIN_CHAT_ID = os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '')
 ADMIN_SECRET_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
+ADMIN_ALLOWED_USERS = {
+    u.strip()
+    for u in os.environ.get('ADMIN_USERNAME', 'admin,Biruk').split(',')
+    if u.strip()
+}
 
-CARD_PRICE = 10.00
-MIN_WITHDRAWAL_AMOUNT = 100.00
+MERCHANT_KEYWORDS = [
+    k.strip().upper()
+    for k in os.environ.get('MERCHANT_KEYWORDS', 'BIRUK RETA,BIRUK RETA DARGE').split(',')
+    if k.strip()
+]
+TELEBIRR_MERCHANT_CODE = os.environ.get('TELEBIRR_MERCHANT_CODE', '609446')
+CBE_MERCHANT_CODE = os.environ.get('CBE_MERCHANT_CODE', '901389')
+
+# Game & Financial Configuration via Environment Variables
+CARD_PRICE = float(os.environ.get('CARD_PRICE', '10.0'))
+PRIZE_SHARE = float(os.environ.get('PRIZE_SHARE', '0.90'))
+GAME_WAIT_SECONDS = int(os.environ.get('GAME_WAIT_SECONDS', '60'))
+DRAW_INTERVAL = float(os.environ.get('DRAW_INTERVAL', '5'))
+MIN_WITHDRAW_AMOUNT = float(os.environ.get('MIN_WITHDRAW_AMOUNT', '100.0'))
 
 PROCESSED_TIDS = set()
 
-state_lock = threading.RLock()
 taken_cards_global = []
-game_timer = 60
+game_timer = GAME_WAIT_SECONDS  # 🌟 የቆይታ ጊዜ
 game_active = False
 sold_cards_in_round = []
 drawn_balls = []
 available_numbers = list(range(1, 76))
-DRAW_INTERVAL = 5
 
 OTP_STORAGE = {}
 
 round_winners = []
-invalid_claimed_cards = set()
+invalid_claimed_cards = set()  # 🌟 የተሳሳተ ቢንጎ (False Bingo) ያሰሙ ካርቴላዎች መዝገብ
 winner_lock = threading.Lock()
 winner_finalize_scheduled = False
-round_finished_event = threading.Event()
-
-
-def verify_telegram_init_data(init_data: str, bot_token: str) -> dict | None:
-  """Telegram WebApp initData HMAC-SHA256 ፊርማ ያረጋግጣል። ትክክል ከሆነ የተጠቃሚውን dict ይመልሳል።"""
-  if not init_data or not bot_token:
-    return None
-  try:
-    parsed = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-    received_hash = parsed.pop('hash', None)
-    if not received_hash:
-      return None
-
-    auth_date = int(parsed.get('auth_date', '0'))
-    if auth_date and (time.time() - auth_date) > 86400:
-      return None
-
-    data_check_string = '\n'.join(
-        f'{k}={v}' for k, v in sorted(parsed.items())
-    )
-    secret_key = hmac.new(
-        b'WebAppData', bot_token.encode('utf-8'), hashlib.sha256
-    ).digest()
-    computed_hash = hmac.new(
-        secret_key, data_check_string.encode('utf-8'), hashlib.sha256
-    ).hexdigest()
-
-    if not hmac.compare_digest(computed_hash, received_hash):
-      return None
-
-    user_raw = parsed.get('user')
-    if user_raw:
-      user_obj = json.loads(user_raw)
-      if isinstance(user_obj, dict) and user_obj.get('id'):
-        return user_obj
-    return None
-  except Exception as e:
-    print('Telegram initData verification error:', e)
-    return None
-
-
-def verify_user_password(stored_password: str | None, plain_password: str) -> tuple[bool, bool]:
-  """(is_valid, needs_rehash) ይመልሳል።"""
-  if not stored_password or not plain_password:
-    return False, False
-  if stored_password.startswith(('pbkdf2:', 'scrypt:', 'argon2:')):
-    return check_password_hash(stored_password, plain_password), False
-  if hmac.compare_digest(stored_password, plain_password):
-    return True, True
-  return False, False
-
-
-def is_admin_authenticated() -> bool:
-  return bool(session.get('is_admin') or session.get('admin_logged'))
+round_finished_event = threading.Event()  # 🌟 ዙሩ ሲጠናቀቅ loop ወዲያውኑ ወደ አዲስ ዙር እንዲሸጋገር
 
 
 def background_game_loop():
@@ -142,73 +99,57 @@ def background_game_loop():
 
       with winner_lock:
         round_winners = []
-        invalid_claimed_cards = set()
+        invalid_claimed_cards = set()  # 🌟 አዲስ ዙር ሲጀምር የታገዱ ካርቴላዎች ማህደር ይጸዳል
         winner_finalize_scheduled = False
 
-      with state_lock:
-        game_active = False
-        game_timer = 60
-        taken_cards_global = []
-        sold_cards_in_round = []
-        drawn_balls = []
-        available_numbers = list(range(1, 76))
+      game_active = False
+      game_timer = GAME_WAIT_SECONDS
+      taken_cards_global = []
+      sold_cards_in_round = []
+      drawn_balls = []
+      available_numbers = list(range(1, 76))
 
       socketio.emit('reset_game', {})
-      socketio.emit('update_selected_cards', {'taken_cards': []})
+      socketio.emit('update_selected_cards', {'taken_cards': taken_cards_global})
 
-      while True:
+      while game_timer > 0:
         if round_finished_event.is_set():
-          break
-        with state_lock:
-          current_t = game_timer
-          current_sold = len(sold_cards_in_round)
-        if current_t <= 0:
           break
         socketio.emit(
             'timer_update',
-            {'time_left': current_t, 'sold_count': current_sold},
+            {'time_left': game_timer, 'sold_count': len(sold_cards_in_round)},
         )
         socketio.sleep(1)
-        with state_lock:
-          game_timer -= 1
+        game_timer -= 1
 
       if round_finished_event.is_set():
         continue
 
-      with state_lock:
-        sold_count = len(sold_cards_in_round)
-        if sold_count == 0:
-          continue
-        game_active = True
-        total_pool = sold_count * CARD_PRICE
-        derash = total_pool * 0.90
+      if len(sold_cards_in_round) == 0:
+        continue
+
+      game_active = True
+      total_pool = len(sold_cards_in_round) * CARD_PRICE
+      derash = total_pool * PRIZE_SHARE
 
       socketio.emit('game_started', {'derash': derash})
 
+      # 🌟 በእያንዳንዱ ዙር አዲስ random shuffle (global random state ሳይበላሽ)
       round_rng = random.Random()
       round_balls = list(range(1, 76))
       round_rng.shuffle(round_balls)
-      with state_lock:
-        available_numbers = list(round_balls)
+      available_numbers = list(round_balls)
 
       for ball in round_balls:
-        with state_lock:
-          if not game_active:
-            break
-        if round_finished_event.is_set():
+        if not game_active or round_finished_event.is_set():
           break
-
-        with state_lock:
-          drawn_balls.append(ball)
+        drawn_balls.append(ball)
 
         socketio.emit('number_drawn', {'number': ball})
 
-        steps = int(DRAW_INTERVAL * 10)
+        steps = max(1, int(DRAW_INTERVAL * 10))
         for _ in range(steps):
-          with state_lock:
-            if not game_active:
-              break
-          if round_finished_event.is_set():
+          if not game_active or round_finished_event.is_set():
             break
           socketio.sleep(0.1)
 
@@ -326,6 +267,7 @@ with app.app_context():
     db.session.execute(
         sa.text('ALTER TABLE deposits ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;')
     )
+
     db.session.execute(
         sa.text('ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS full_name VARCHAR(150);')
     )
@@ -338,6 +280,7 @@ with app.app_context():
     db.session.execute(
         sa.text('ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_reply TEXT;')
     )
+
     db.session.commit()
   except Exception as e:
     db.session.rollback()
@@ -363,41 +306,31 @@ def send_telegram_notification(message, reply_markup=None):
 
 @socketio.on('connect')
 def handle_connect():
-  with state_lock:
-    taken_copy = list(taken_cards_global)
-    timer_copy = game_timer
-    sold_copy = list(sold_cards_in_round)
-    active_copy = game_active
-    balls_copy = list(drawn_balls)
-
-  emit('update_selected_cards', {'taken_cards': taken_copy})
+  emit('update_selected_cards', {'taken_cards': taken_cards_global})
   emit(
       'timer_update',
-      {'time_left': timer_copy, 'sold_count': len(sold_copy)},
+      {'time_left': game_timer, 'sold_count': len(sold_cards_in_round)},
   )
 
-  if active_copy:
-    total_pool = len(sold_copy) * CARD_PRICE
-    derash = total_pool * 0.90
+  if game_active:
+    total_pool = len(sold_cards_in_round) * CARD_PRICE
+    derash = total_pool * PRIZE_SHARE
 
     emit('game_started', {'derash': derash})
-    for ball in balls_copy:
+
+    for ball in drawn_balls:
       emit('number_drawn', {'number': ball})
-    emit('sync_sold_cards', {'sold_cards': sold_copy})
+
+    emit('sync_sold_cards', {'sold_cards': sold_cards_in_round})
 
 
 @socketio.on('get_user_active_cards')
 def handle_get_user_active_cards(data):
-  user_id = str(data.get('user_id') or '').strip()
+  user_id = str(data.get('user_id') or '')
   if not user_id:
     return
 
-  with state_lock:
-    active_copy = game_active
-    balls_copy = list(drawn_balls)
-    sold_copy = list(sold_cards_in_round)
-
-  if not active_copy and len(balls_copy) == 0 and len(sold_copy) == 0:
+  if not game_active and len(drawn_balls) == 0 and len(sold_cards_in_round) == 0:
     emit(
         'restore_user_cards',
         {'game_active': False, 'cards': [], 'drawn_balls': []},
@@ -406,8 +339,8 @@ def handle_get_user_active_cards(data):
     return
 
   user_cards = []
-  for item in sold_copy:
-    if str(item.get('user_id')) == user_id:
+  for item in sold_cards_in_round:
+    if str(item.get('user_id')) == str(user_id):
       cid = item.get('card_id')
       matrix = generate_bingo_matrix(cid)
       user_cards.append({'card_id': cid, 'matrix': matrix})
@@ -417,9 +350,9 @@ def handle_get_user_active_cards(data):
   emit(
       'restore_user_cards',
       {
-          'game_active': active_copy if has_cards else False,
+          'game_active': game_active if has_cards else False,
           'cards': user_cards,
-          'drawn_balls': balls_copy if has_cards else [],
+          'drawn_balls': drawn_balls if has_cards else [],
       },
       room=request.sid,
   )
@@ -438,37 +371,16 @@ def handle_login_user(data):
     )
     return
 
-  try:
-    user = User.query.filter(
-        sa.or_(
-            User.email == identifier,
-            User.phone == identifier,
-            User.username == identifier,
-            User.user_id == identifier,
-        )
-    ).first()
-
-    if not user:
-      emit(
-          'auth_response',
-          {'success': False, 'msg': 'የተሳሳተ ኢሜይል/ስልክ/ዩዘርኔም ወይም የይለፍ ቃል!'},
-          room=request.sid,
+  user = User.query.filter(
+      sa.or_(
+          User.email == identifier,
+          User.phone == identifier,
+          User.username == identifier,
+          User.user_id == identifier,
       )
-      return
+  ).first()
 
-    is_valid, needs_rehash = verify_user_password(user.password, password)
-    if not is_valid:
-      emit(
-          'auth_response',
-          {'success': False, 'msg': 'የተሳሳተ ኢሜይል/ስልክ/ዩዘርኔም ወይም የይለፍ ቃል!'},
-          room=request.sid,
-      )
-      return
-
-    if needs_rehash:
-      user.password = generate_password_hash(password)
-      db.session.commit()
-
+  if user and user.password == password:
     if user.is_suspended:
       emit(
           'auth_response',
@@ -486,28 +398,26 @@ def handle_login_user(data):
             'success': True,
             'msg': 'እንኳን ደህና መጡ!',
             'user_id': user.user_id,
-            'balance': float(user.balance or 0.0),
+            'balance': user.balance,
             'full_name': user.full_name,
         },
         room=request.sid,
     )
-  except Exception as e:
-    db.session.rollback()
-    print('Login Error:', e)
+  else:
     emit(
         'auth_response',
-        {'success': False, 'msg': 'የመግቢያ ስህተት አጋጥሟል፤ እንደገና ይሞክሩ!'},
+        {'success': False, 'msg': 'የተሳሳተ ኢሜይል/ስልክ/ዩዘርኔም ወይም የይለፍ ቃል!'},
         room=request.sid,
     )
 
 
 @socketio.on('register_user')
 def handle_register_user(data):
-  full_name = str(data.get('full_name') or '').strip()
-  username = str(data.get('username') or '').strip()
-  email = str(data.get('email') or '').strip()
-  phone = str(data.get('phone') or '').strip()
-  password = str(data.get('password') or '').strip()
+  full_name = data.get('full_name')
+  username = data.get('username')
+  email = data.get('email')
+  phone = data.get('phone')
+  password = data.get('password')
   user_id = str(phone or email or username or f'user_{int(time.time())}')
 
   if not full_name or not password or (not email and not phone):
@@ -518,24 +428,16 @@ def handle_register_user(data):
     )
     return
 
-  if len(password) < 6:
-    emit(
-        'auth_response',
-        {'success': False, 'msg': 'የይለፍ ቃሉ ቢያንስ 6 ፊደላት/ቁጥሮች መሆን አለበት!'},
-        room=request.sid,
-    )
-    return
-
   try:
-    filters = [User.user_id == user_id]
-    if email:
-      filters.append(User.email == email)
-    if phone:
-      filters.append(User.phone == phone)
-    if username:
-      filters.append(User.username == username)
+    existing = User.query.filter(
+        sa.or_(
+            User.email == email,
+            User.phone == phone,
+            User.user_id == user_id,
+            User.username == username,
+        )
+    ).first()
 
-    existing = User.query.filter(sa.or_(*filters)).first()
     if existing:
       emit(
           'auth_response',
@@ -550,10 +452,10 @@ def handle_register_user(data):
     user = User(
         user_id=user_id,
         full_name=full_name,
-        username=username or None,
-        email=email or None,
-        phone=phone or None,
-        password=generate_password_hash(password),
+        username=username,
+        email=email,
+        phone=phone,
+        password=password,
         balance=0.00,
         is_active=True,
         is_suspended=False,
@@ -570,11 +472,11 @@ def handle_register_user(data):
         {
             'success': True,
             'msg': (
-                'ምዝገባው በተሳካ ሁኔታ ተጠናቋል። ለመጫወት እባክዎ ቢያንስ 10 ብር ዲፖዚት'
-                ' ያድርጉ!'
+                f'ምዝገባው በተሳካ ሁኔታ ተጠናቋል። ለመጫወት እባክዎ ቢያንስ {CARD_PRICE:g} ብር'
+                ' ዲፖዚት ያድርጉ!'
             ),
             'user_id': user.user_id,
-            'balance': float(user.balance or 0.0),
+            'balance': user.balance,
             'full_name': user.full_name,
         },
         room=request.sid,
@@ -592,18 +494,9 @@ def handle_register_user(data):
 @socketio.on('telegram_auto_login')
 @socketio.on('telegram_login')
 def handle_telegram_auto_login(data):
-  init_data = str(data.get('init_data') or '')
-  verified_tg_user = verify_telegram_init_data(init_data, TELEGRAM_BOT_TOKEN)
+  tg_user = data.get('telegram_user') or {}
+  tg_id = str(tg_user.get('id') or '').strip()
 
-  if not verified_tg_user:
-    emit(
-        'auth_response',
-        {'success': False, 'msg': 'የቴሌግራም ማረጋገጫ አልተሳካም፤ እባክዎ በቦቱ በኩል ይክፈቱ!'},
-        room=request.sid,
-    )
-    return
-
-  tg_id = str(verified_tg_user.get('id') or '').strip()
   if not tg_id:
     emit(
         'auth_response',
@@ -612,9 +505,9 @@ def handle_telegram_auto_login(data):
     )
     return
 
-  first_name = str(verified_tg_user.get('first_name') or '').strip()
-  last_name = str(verified_tg_user.get('last_name') or '').strip()
-  username = str(verified_tg_user.get('username') or f'tg_user_{tg_id}').strip()
+  first_name = str(tg_user.get('first_name') or '').strip()
+  last_name = str(tg_user.get('last_name') or '').strip()
+  username = str(tg_user.get('username') or f'tg_user_{tg_id}').strip()
   full_name = f'{first_name} {last_name}'.strip() or username
 
   try:
@@ -637,7 +530,7 @@ def handle_telegram_auto_login(data):
             full_name=full_name,
             username=username,
             phone=f'TG_{tg_id}',
-            password=generate_password_hash(f'tg_pass_{tg_id}_{os.urandom(8).hex()}'),
+            password=f'tg_pass_{tg_id}',
             balance=0.00,
             is_active=True,
             is_suspended=False,
@@ -647,7 +540,7 @@ def handle_telegram_auto_login(data):
     else:
       if full_name:
         user.full_name = full_name
-      if verified_tg_user.get('username'):
+      if tg_user.get('username'):
         user.username = username
 
     db.session.commit()
@@ -687,18 +580,13 @@ def handle_telegram_auto_login(data):
 
 @socketio.on('link_telegram_account')
 def handle_link_telegram_account(data):
-  init_data = str(data.get('init_data') or '')
-  verified_tg_user = verify_telegram_init_data(init_data, TELEGRAM_BOT_TOKEN)
-  tg_id = str((verified_tg_user or data.get('telegram_user') or {}).get('id') or data.get('telegram_id') or '').strip()
+  tg_id = str(data.get('telegram_id') or '')
   identifier = str(data.get('identifier') or '').strip()
 
   if not tg_id or not identifier:
     emit(
         'auth_response',
-        {
-            'success': False,
-            'msg': '⚠️ እባክዎ ስልክ ቁጥር ወይም ኢሜይል በትክክል ይሙሉ!',
-        },
+        {'success': False, 'msg': '⚠️ እባክዎ ስልክ ቁጥር ወይም ኢሜይል በትክክል ይሙሉ!'},
         room=request.sid,
     )
     return
@@ -778,10 +666,7 @@ def handle_link_telegram_account(data):
         'auth_response',
         {
             'success': True,
-            'msg': (
-                f'አካውንትዎ በተሳካ ሁኔታ ተያይዟል! ቀሪ ሂሳብዎ:'
-                f' {existing_user.balance} ETB'
-            ),
+            'msg': f'አካውንትዎ በተሳካ ሁኔታ ተያይዟል! ቀሪ ሂሳብዎ: {existing_user.balance} ETB',
             'user_id': existing_user.user_id,
             'balance': float(existing_user.balance or 0.0),
             'full_name': existing_user.full_name,
@@ -794,18 +679,14 @@ def handle_link_telegram_account(data):
     print('Telegram Account Linking Error:', str(e))
     emit(
         'auth_response',
-        {
-            'success': False,
-            'msg': 'አካውንቱን ማያያዝ አልተቻለም፤ እባክዎ እንደገና ይሞክሩ!',
-        },
+        {'success': False, 'msg': 'አካውንቱን ማያያዝ አልተቻለም፤ እባክዎ እንደገና ይሞክሩ!'},
         room=request.sid,
     )
 
 
 @socketio.on('telegram_auto_register')
 def handle_telegram_auto_register(data):
-  init_data = str(data.get('init_data') or '')
-  tg_user = verify_telegram_init_data(init_data, TELEGRAM_BOT_TOKEN) or data.get('telegram_user', {})
+  tg_user = data.get('telegram_user', {})
   tg_id = str(tg_user.get('id', '')).strip()
   identifier = str(data.get('identifier') or '').strip()
   first_name = str(tg_user.get('first_name') or '').strip()
@@ -821,79 +702,67 @@ def handle_telegram_auto_register(data):
     )
     return
 
-  try:
-    if identifier:
-      conflict_user = User.query.filter(
-          sa.or_(User.email == identifier, User.phone == identifier)
-      ).first()
-      if conflict_user and conflict_user.user_id != tg_id:
-        emit(
-            'auth_response',
-            {
-                'success': False,
-                'msg': '⚠️ ይህ ስልክ ቁጥር ወይም ኢሜይል በሌላ ተጠቃሚ ተይዟል!',
-            },
-            room=request.sid,
-        )
-        return
-
-    user = User.query.filter_by(user_id=tg_id).first()
-
-    if not user:
-      user = User(
-          user_id=tg_id,
-          full_name=full_name,
-          username=username,
-          phone=identifier if identifier and '@' not in identifier else f'TG_{tg_id}',
-          email=identifier if '@' in identifier else None,
-          password=generate_password_hash(f'tg_pass_{tg_id}_{os.urandom(8).hex()}'),
-          balance=0.00,
-          is_active=True,
-          is_suspended=False,
-          kyc_verified=False,
-      )
-      db.session.add(user)
-    else:
-      if identifier:
-        if '@' in identifier:
-          user.email = identifier
-        else:
-          user.phone = identifier
-      if full_name:
-        user.full_name = full_name
-
-    db.session.commit()
-
-    if user.is_suspended:
+  if identifier:
+    conflict_user = User.query.filter(
+        sa.or_(User.email == identifier, User.phone == identifier)
+    ).first()
+    if conflict_user and conflict_user.user_id != tg_id:
       emit(
           'auth_response',
-          {'success': False, 'msg': 'አካውንትዎ ታግዷል!'},
+          {'success': False, 'msg': '⚠️ ይህ ስልክ ቁጥር ወይም ኢሜይል በሌላ ተጠቃሚ ተይዟል!'},
           room=request.sid,
       )
       return
 
-    session['user_id'] = user.user_id
-    session['logged_in'] = True
+  user = User.query.filter_by(user_id=tg_id).first()
 
+  if not user:
+    user = User(
+        user_id=tg_id,
+        full_name=full_name,
+        username=username,
+        phone=identifier if identifier else f'TG_{tg_id}',
+        email=identifier if '@' in identifier else None,
+        password=f'tg_pass_{tg_id}',
+        balance=0.00,
+        is_active=True,
+        is_suspended=False,
+        kyc_verified=False,
+    )
+    db.session.add(user)
+  else:
+    if identifier:
+      if '@' in identifier:
+        user.email = identifier
+      else:
+        user.phone = identifier
+    if full_name:
+      user.full_name = full_name
+
+  db.session.commit()
+
+  if user.is_suspended:
     emit(
         'auth_response',
-        {
-            'success': True,
-            'msg': f'እንኳን ደህና መጡ {full_name}! አዲስ አካውንትዎ ተፈጥሯል።',
-            'user_id': user.user_id,
-            'balance': float(user.balance or 0.0),
-            'full_name': user.full_name,
-        },
+        {'success': False, 'msg': 'አካውንትዎ ታግዷል!'},
         room=request.sid,
     )
-  except Exception as e:
-    db.session.rollback()
-    print('Telegram Auto Register Error:', e)
-    emit(
-        'auth_response',
-        {'success': False, 'msg': 'አዲስ አካውንት መፍጠር አልተቻለም!'},
-        room=request.sid,
-    )
+    return
+
+  session['user_id'] = user.user_id
+  session['logged_in'] = True
+
+  emit(
+      'auth_response',
+      {
+          'success': True,
+          'msg': f'እንኳን ደህና መጡ {full_name}! አዲስ አካውንትዎ ተፈጥሯል።',
+          'user_id': user.user_id,
+          'balance': float(user.balance or 0.0),
+          'full_name': user.full_name,
+      },
+      room=request.sid,
+  )
 
 
 @socketio.on('send_otp_request')
@@ -902,10 +771,7 @@ def handle_send_otp_request(data):
   if not identity:
     emit(
         'otp_sent_response',
-        {
-            'success': False,
-            'msg': 'እባክዎ የተመዘገቡበትን ኢሜይል ወይም መለያ ያስገቡ!',
-        },
+        {'success': False, 'msg': 'እባክዎ የተመዘገቡበትን ኢሜይል ወይም መለያ ያስገቡ!'},
         room=request.sid,
     )
     return
@@ -922,10 +788,7 @@ def handle_send_otp_request(data):
   if not user or not user.email:
     emit(
         'otp_sent_response',
-        {
-            'success': False,
-            'msg': 'ይህ አካውንት ወይም የተያያዘ ኢሜይል በሲስተሙ ውስጥ አልተገኘም!',
-        },
+        {'success': False, 'msg': 'ይህ አካውንት ወይም የተያያዘ ኢሜይል በሲስተሙ ውስጥ አልተገኘም!'},
         room=request.sid,
     )
     return
@@ -950,9 +813,7 @@ def handle_send_otp_request(data):
         'otp_sent_response',
         {
             'success': True,
-            'msg': (
-                f'የማረጋገጫ ኮድ (OTP) በኢሜይል አድራሻዎ ({user.email}) ተልኳል።'
-            ),
+            'msg': f'የማረጋገጫ ኮድ (OTP) በኢሜይል አድራሻዎ ({user.email}) ተልኳል።',
         },
         room=request.sid,
     )
@@ -961,12 +822,7 @@ def handle_send_otp_request(data):
     print('SMTP Email Send Error:', e)
     emit(
         'otp_sent_response',
-        {
-            'success': False,
-            'msg': (
-                'ኢሜይል መላክ አልተቻለም፤ እባክዎ የ SMTP ቅንብሮችዎን ይፈትሹ!'
-            ),
-        },
+        {'success': False, 'msg': 'ኢሜይል መላክ አልተቻለም፤ እባክዎ የ SMTP ቅንብሮችዎን ይፈትሹ!'},
         room=request.sid,
     )
 
@@ -981,14 +837,6 @@ def handle_verify_otp_and_reset(data):
     emit(
         'password_reset_response',
         {'success': False, 'msg': 'እባክዎ መረጃውን ሙሉ በሙሉ ይሙሉ!'},
-        room=request.sid,
-    )
-    return
-
-  if len(new_password) < 6:
-    emit(
-        'password_reset_response',
-        {'success': False, 'msg': 'የይለፍ ቃሉ ቢያንስ 6 ፊደላት/ቁጥሮች መሆን አለበት!'},
         room=request.sid,
     )
     return
@@ -1014,18 +862,14 @@ def handle_verify_otp_and_reset(data):
     return
 
   if time.time() > stored_data['expires']:
-    OTP_STORAGE.pop(target_key, None)
     emit(
         'password_reset_response',
-        {
-            'success': False,
-            'msg': 'የ OTP ኮዱ ጊዜው አልፎበታል! እባክዎ እንደገና ይሞክሩ።',
-        },
+        {'success': False, 'msg': 'የ OTP ኮዱ ጊዜው አልፎበታል! እባክዎ እንደገና ይሞክሩ።'},
         room=request.sid,
     )
     return
 
-  if not hmac.compare_digest(str(stored_data['otp']), otp):
+  if stored_data['otp'] != otp:
     emit(
         'password_reset_response',
         {'success': False, 'msg': 'ያስገቡት የ OTP ኮድ ስህተት ነው!'},
@@ -1041,30 +885,18 @@ def handle_verify_otp_and_reset(data):
     )
     return
 
-  try:
-    user.password = generate_password_hash(new_password)
-    db.session.commit()
-    OTP_STORAGE.pop(target_key, None)
+  user.password = new_password
+  db.session.commit()
+  OTP_STORAGE.pop(target_key, None)
 
-    emit(
-        'password_reset_response',
-        {
-            'success': True,
-            'msg': (
-                'የይለፍ ቃልዎ በተሳካ ሁኔታ ተቀይሯል! አሁን በአዲሱ የይለፍ ቃልዎ መግባት'
-                ' ይችላሉ።'
-            ),
-        },
-        room=request.sid,
-    )
-  except Exception as e:
-    db.session.rollback()
-    print('Password reset error:', e)
-    emit(
-        'password_reset_response',
-        {'success': False, 'msg': 'የይለፍ ቃል መቀየር አልተቻለም!'},
-        room=request.sid,
-    )
+  emit(
+      'password_reset_response',
+      {
+          'success': True,
+          'msg': 'የይለፍ ቃልዎ በተሳካ ሁኔታ ተቀይሯል! አሁን በአዲሱ የይለፍ ቃልዎ መግባት ይችላሉ።',
+      },
+      room=request.sid,
+  )
 
 
 @app.route('/api/user-history', methods=['GET'])
@@ -1092,9 +924,7 @@ def get_user_history():
           'type': f"ዲፖዚት ({d.method or 'Telebirr'})",
           'amount': f'+{d.amount} ETB',
           'status': d.status,
-          'date': (
-              d.created_at.strftime('%Y-%m-%d %H:%M') if d.created_at else 'N/A'
-          ),
+          'date': d.created_at.strftime('%Y-%m-%d %H:%M') if d.created_at else 'N/A',
       })
 
     for t in transactions:
@@ -1103,9 +933,7 @@ def get_user_history():
           'type': f"{t.type.capitalize()} ({t.method or 'N/A'})",
           'amount': f'{sign}{t.amount} ETB',
           'status': t.status,
-          'date': (
-              t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else 'N/A'
-          ),
+          'date': t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else 'N/A',
       })
 
     return jsonify({'success': True, 'history': history_list}), 200
@@ -1125,10 +953,7 @@ def api_submit_support():
     user_id = data.get('user_id') or session.get('user_id') or 'guest'
 
     if not message:
-      return (
-          jsonify({'success': False, 'message': 'እባክዎ መልዕክትዎን ይጻፉ!'}),
-          400,
-      )
+      return jsonify({'success': False, 'message': 'እባክዎ መልዕክትዎን ይጻፉ!'}), 400
 
     ticket = SupportTicket(
         user_id=str(user_id),
@@ -1150,19 +975,11 @@ def api_submit_support():
     )
     send_telegram_notification(admin_msg)
 
-    return (
-        jsonify(
-            {'success': True, 'message': 'የድጋፍ ጥያቄዎ በተሳካ ሁኔታ ተልኳል!'}
-        ),
-        200,
-    )
+    return jsonify({'success': True, 'message': 'የድጋፍ ጥያቄዎ በተሳካ ሁኔታ ተልኳል!'}), 200
   except Exception as e:
     db.session.rollback()
     print('Support Submission Error:', e)
-    return (
-        jsonify({'success': False, 'message': 'የሲስተም ስህተት አጋጥሟል!'}),
-        500,
-    )
+    return jsonify({'success': False, 'message': 'የሲስተም ስህተት አጋጥሟል!'}), 500
 
 
 @socketio.on('submit_support_ticket')
@@ -1196,11 +1013,7 @@ def handle_submit_support_ticket(data):
         f'- **መልዕክት:** {message}'
     )
     send_telegram_notification(admin_msg)
-    emit(
-        'support_response',
-        {'success': True, 'msg': 'ጥያቄዎ ገብቷል!'},
-        room=request.sid,
-    )
+    emit('support_response', {'success': True, 'msg': 'ጥያቄዎ ገብቷል!'}, room=request.sid)
   except Exception as e:
     db.session.rollback()
     print('Support Ticket Error:', e)
@@ -1208,7 +1021,7 @@ def handle_submit_support_ticket(data):
 
 @app.route('/admin/support', methods=['GET'])
 def admin_support():
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return redirect(url_for('admin_login'))
 
   try:
@@ -1222,7 +1035,7 @@ def admin_support():
 
 @app.route('/admin/support/<int:ticket_id>/reply', methods=['POST'])
 def admin_support_reply(ticket_id):
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
   data = request.get_json() or {}
@@ -1246,9 +1059,7 @@ def admin_support_reply(ticket_id):
   except Exception as e:
     db.session.rollback()
     print('Support reply error:', e)
-    return jsonify(
-        {'success': False, 'message': 'የዳታቤዝ ስህተት አጋጥሟል!'}
-    )
+    return jsonify({'success': False, 'message': 'የዳታቤዝ ስህተት አጋጥሟል!'})
 
 
 @app.route('/api/my-support-tickets', methods=['GET'])
@@ -1269,9 +1080,7 @@ def get_user_support_tickets():
           'message': t.message,
           'status': t.status,
           'admin_reply': t.admin_reply,
-          'created_at': (
-              t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else ''
-          ),
+          'created_at': t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else '',
       }
       for t in tickets
   ]
@@ -1281,8 +1090,6 @@ def get_user_support_tickets():
 
 @socketio.on('get_registered_users')
 def handle_get_registered_users(data):
-  if not is_admin_authenticated():
-    return
   users_list = [
       {
           'user_id': u.user_id,
@@ -1290,7 +1097,7 @@ def handle_get_registered_users(data):
           'username': u.username,
           'full_name': u.full_name,
           'email': u.email,
-          'balance': float(u.balance or 0.0),
+          'balance': u.balance,
       }
       for u in User.query.all()
   ]
@@ -1299,11 +1106,8 @@ def handle_get_registered_users(data):
 
 @socketio.on('get_admin_stats')
 def handle_get_admin_stats(data):
-  if not is_admin_authenticated():
-    return
   total_users = User.query.count()
-  with state_lock:
-    total_revenue = len(sold_cards_in_round) * CARD_PRICE
+  total_revenue = len(sold_cards_in_round) * CARD_PRICE
   emit(
       'admin_stats_data',
       {'total_users': total_users, 'total_revenue': total_revenue},
@@ -1313,8 +1117,6 @@ def handle_get_admin_stats(data):
 
 @socketio.on('get_pending_deposits')
 def handle_get_pending_deposits(data):
-  if not is_admin_authenticated():
-    return
   pending_list = Deposit.query.filter_by(status='Pending').all()
   deposits_data = [
       {
@@ -1332,8 +1134,6 @@ def handle_get_pending_deposits(data):
 
 @socketio.on('admin_broadcast')
 def handle_admin_broadcast(data):
-  if not is_admin_authenticated():
-    return
   message = data.get('message')
   if message:
     socketio.emit('receive_broadcast', {'text': message})
@@ -1341,7 +1141,7 @@ def handle_admin_broadcast(data):
 
 @socketio.on('send_chat_message')
 def handle_send_chat_message(data):
-  user_id = str(data.get('user_id', '')).strip()
+  user_id = str(data.get('user_id', ''))
   message = str(data.get('message', '')).strip()
 
   if not user_id or not message:
@@ -1412,13 +1212,12 @@ def extract_sender_phone(sms_text):
 def receive_sms():
   try:
     data = request.get_json() or {}
-    message = str(data.get('message', ''))
+    sender = data.get('sender', '')
+    message = data.get('message', '')
+    msg_upper = message.upper()
 
-    if (
-        'BIRUK RETA' not in message
-        and 'BIRUK RETA DARGE' not in message
-        and 'you received' not in message.lower()
-    ):
+    has_merchant = any(kw in msg_upper for kw in MERCHANT_KEYWORDS)
+    if not has_merchant and 'you received' not in message.lower():
       return 'ignored - not merchant', 200
 
     tid = extract_transaction_info(message)
@@ -1449,23 +1248,16 @@ def receive_sms():
 @socketio.on('request_deposit')
 def handle_request_deposit(data):
   try:
-    user_id = str(data.get('user_id') or '').strip()
+    user_id = str(data.get('user_id'))
     user_entered_amount = float(data.get('amount', 0))
-    sms_text = str(data.get('sms_text', '')).strip()
-    tx_ref = (
-        data.get('tx_ref') or data.get('transaction_ref') or ''
-    ).strip().upper()
-    method = str(data.get('method') or 'Telebirr/CBE Merchant').strip()
+    sms_text = data.get('sms_text', '')
+    tx_ref = (data.get('tx_ref') or data.get('transaction_ref') or '').strip().upper()
+    method = data.get('method', 'Telebirr/CBE Merchant')
 
     if not user_id or user_entered_amount <= 0 or not sms_text:
       emit(
           'deposit_response',
-          {
-              'status': 'error',
-              'message': (
-                  '⚠️ እባክዎ ሙሉ መረጃ እና የኤስኤምኤስ ደረሰኝ በትክክል ይሙሉ!'
-              ),
-          },
+          {'status': 'error', 'message': '⚠️ እባክዎ ሙሉ መረጃ እና የኤስኤምኤስ ደረሰኝ በትክክል ይሙሉ!'},
           room=request.sid,
       )
       return
@@ -1476,33 +1268,19 @@ def handle_request_deposit(data):
     if not extracted_tid:
       emit(
           'deposit_response',
-          {
-              'status': 'error',
-              'message': (
-                  '❌ የተሳሳተ ወይም ያልተረጋገጠ ደረሰኝ ነው! (TID አልተገኘም)'
-              ),
-          },
+          {'status': 'error', 'message': '❌ የተሳሳተ ወይም ያልተረጋገጠ ደረሰኝ ነው! (TID አልተገኘም)'},
           room=request.sid,
       )
       return
 
-    already_used = (
-        extracted_tid in PROCESSED_TIDS
-        or Deposit.query.filter(
-            Deposit.transaction_ref == extracted_tid,
-            Deposit.status.in_(['Approved', 'Completed']),
-        ).first()
-        is not None
-    )
-    if already_used:
+    if extracted_tid in PROCESSED_TIDS or Deposit.query.filter_by(
+        transaction_ref=extracted_tid, status='Approved'
+    ).first():
       emit(
           'deposit_response',
           {
               'status': 'error',
-              'message': (
-                  '❌ ይህ የክፍያ ደረሰኝ (TID) ከዚህ በፊት ጥቅም ላይ ውሏል!'
-                  ' (Duplicate Receipt)'
-              ),
+              'message': '❌ ይህ የክፍያ ደረሰኝ (TID) ከዚህ በፊት ጥቅም ላይ ውሏል! (Duplicate Receipt)',
           },
           room=request.sid,
       )
@@ -1527,23 +1305,16 @@ def handle_request_deposit(data):
             room=request.sid,
         )
         return
-      actual_amount = float(verified_sms.amount)
+      actual_amount = verified_sms.amount
     else:
-      if extracted_amount > 0 and float(extracted_amount) != float(
-          user_entered_amount
-      ):
+      if extracted_amount > 0 and float(extracted_amount) != float(user_entered_amount):
         emit(
             'deposit_response',
-            {
-                'status': 'error',
-                'message': '❌ የገባው የብር መጠን ከደረሰኙ መጠን ጋር አይዛመድም!',
-            },
+            {'status': 'error', 'message': '❌ የገባው የብር መጠን ከደረሰኙ መጠን ጋር አይዛመድም!'},
             room=request.sid,
         )
         return
-      actual_amount = float(
-          user_entered_amount if user_entered_amount > 0 else extracted_amount
-      )
+      actual_amount = user_entered_amount if user_entered_amount > 0 else extracted_amount
 
     if actual_amount <= 0:
       emit(
@@ -1553,7 +1324,7 @@ def handle_request_deposit(data):
       )
       return
 
-    user = User.query.filter_by(user_id=user_id).with_for_update().first()
+    user = User.query.filter_by(user_id=user_id).first()
     if not user:
       emit(
           'deposit_response',
@@ -1562,7 +1333,8 @@ def handle_request_deposit(data):
       )
       return
 
-    user.balance = round(float(user.balance or 0.0) + actual_amount, 2)
+    PROCESSED_TIDS.add(extracted_tid)
+    user.balance = float(user.balance) + float(actual_amount)
 
     deposit = Deposit(
         user_id=user_id,
@@ -1583,7 +1355,6 @@ def handle_request_deposit(data):
     )
     db.session.add(tx_record)
     db.session.commit()
-    PROCESSED_TIDS.add(extracted_tid)
 
     send_telegram_notification(
         f'✅ *አውቶማቲክ ዲፖዚት ጸደቀ*\n- ተጠቃሚ: `{user_id}`\n- መጠን:'
@@ -1599,10 +1370,7 @@ def handle_request_deposit(data):
         'deposit_response',
         {
             'status': 'success',
-            'message': (
-                f'🎉 የ {actual_amount} ብር ዲፖዚትዎ በትክክል ተረጋግጦ አካውንትዎ ላይ'
-                ' ተጨምሯል!'
-            ),
+            'message': f'🎉 የ {actual_amount} ብር ዲፖዚትዎ በትክክል ተረጋግጦ አካውንትዎ ላይ ተጨምሯል!',
             'dep_id': deposit.id,
         },
         room=request.sid,
@@ -1612,10 +1380,7 @@ def handle_request_deposit(data):
     print('Deposit Validation Error:', e)
     emit(
         'deposit_response',
-        {
-            'status': 'error',
-            'message': '⚠️ የክፍያ ማረጋገጫ ሲስተም ስህተት አጋጥሟል!',
-        },
+        {'status': 'error', 'message': '⚠️ የክፍያ ማረጋገጫ ሲስተም ስህተት አጋጥሟል!'},
         room=request.sid,
     )
 
@@ -1623,37 +1388,31 @@ def handle_request_deposit(data):
 @socketio.on('request_withdrawal')
 def handle_request_withdrawal(data):
   try:
-    user_id = str(data.get('user_id') or '').strip()
-    amount = round(float(data.get('amount', 0)), 2)
+    user_id = str(data.get('user_id'))
+    amount = float(data.get('amount', 0))
     account = str(data.get('account') or '').strip()
     method = str(data.get('method') or 'Telebirr').strip()
 
     if not user_id or not account:
       emit(
           'withdrawal_response',
-          {
-              'success': False,
-              'msg': '⚠️ እባክዎ የሂሳብ/ስልክ ቁጥር በትክክል ይሙሉ!',
-          },
+          {'success': False, 'msg': '⚠️ እባክዎ የሂሳብ/ስልክ ቁጥር በትክክል ይሙሉ!'},
           room=request.sid,
       )
       return
 
-    if amount < MIN_WITHDRAWAL_AMOUNT:
+    if amount < MIN_WITHDRAW_AMOUNT:
       emit(
           'withdrawal_response',
           {
               'success': False,
-              'msg': (
-                  f'⚠️ ዝቅተኛው የማውጣት መጠን {int(MIN_WITHDRAWAL_AMOUNT)} ብር እና'
-                  ' ከዚያ በላይ መሆን አለበት!'
-              ),
+              'msg': f'⚠️ ዝቅተኛው የማውጣት መጠን {MIN_WITHDRAW_AMOUNT:g} ብር እና ከዚያ በላይ መሆን አለበት!',
           },
           room=request.sid,
       )
       return
 
-    user = User.query.filter_by(user_id=user_id).with_for_update().first()
+    user = User.query.filter_by(user_id=user_id).first()
     if not user:
       emit(
           'withdrawal_response',
@@ -1662,22 +1421,13 @@ def handle_request_withdrawal(data):
       )
       return
 
-    current_bal = round(float(user.balance or 0.0), 2)
-    if current_bal < amount:
+    if float(user.balance) < amount:
       emit(
           'withdrawal_response',
-          {
-              'success': False,
-              'msg': (
-                  f'⚠️ በቂ ቀሪ ሂሳብ የለዎትም! (ያሎት: {current_bal:.2f} ETB)'
-              ),
-          },
+          {'success': False, 'msg': f'⚠️ በቂ ቀሪ ሂሳብ የለዎትም! (ያሎት: {user.balance} ETB)'},
           room=request.sid,
       )
       return
-
-    # ባላንስ ወዲያውኑ ይያዛል/ይቀነሳል፤ አድሚኑ reject ካደረገ ይመለሳል
-    user.balance = round(current_bal - amount, 2)
 
     tx_record = Transaction(
         user_id=user_id,
@@ -1690,18 +1440,12 @@ def handle_request_withdrawal(data):
     db.session.add(tx_record)
     db.session.commit()
 
-    emit(
-        'balance_update',
-        {'user_id': user_id, 'balance': float(user.balance)},
-        room=request.sid,
-    )
-
     admin_msg = (
         f'📤 *አዲስ የገንዘብ ማውጣት (Withdrawal) ጥያቄ*\n\n'
         f'- ጥያቄ ID: `{tx_record.id}`\n'
         f'- ተጠቃሚ ID: `{user_id}`\n'
         f"- ስም: {user.full_name or 'N/A'}\n"
-        f'- መጠን: *{amount:.2f} ብር*\n'
+        f'- መጠን: *{amount} ብር*\n'
         f'- ዘዴ: {method}\n'
         f'- አካውንት/ስልክ: `{account}`'
     )
@@ -1711,10 +1455,7 @@ def handle_request_withdrawal(data):
         'withdrawal_response',
         {
             'success': True,
-            'msg': (
-                f'📤 የ {amount:.2f} ብር የዊዝድሮ ጥያቄዎ በተሳካ ሁኔታ ተልኳል! አድሚኑ'
-                ' ሲያረጋግጠው አካውንትዎ ይለቀቃል።'
-            ),
+            'msg': f'📤 የ {amount} ብር የዊዝድሮ ጥያቄዎ በተሳካ ሁኔታ ተልኳል! አድሚኑ ሲያረጋግጠው አካውንትዎ ይለቀቃል።',
         },
         room=request.sid,
     )
@@ -1731,35 +1472,40 @@ def handle_request_withdrawal(data):
 
 @socketio.on('get_user_balance')
 def handle_get_balance(data):
-  user_id = str(data.get('user_id') or '').strip()
+  user_id = str(data.get('user_id'))
   if not user_id or user_id == 'None':
     return
   user = User.query.filter_by(user_id=user_id).first()
   if not user:
     return
 
+  balance = user.balance
   emit(
       'balance_update',
-      {'user_id': user_id, 'balance': float(user.balance or 0.0)},
+      {'user_id': user_id, 'balance': float(balance)},
       room=request.sid,
   )
 
 
 @socketio.on('select_card')
 def handle_select_card(data):
-  global game_active, taken_cards_global, sold_cards_in_round, game_timer
-
-  user_id = str(data.get('user_id') or '').strip()
-  if not user_id:
-    emit('error_msg', {'msg': '⚠️ እባክዎ መጀመሪያ ይግቡ!'}, room=request.sid)
+  global game_active, taken_cards_global, sold_cards_in_round
+  if game_active:
+    emit(
+        'error_msg',
+        {'msg': 'ጨዋታው ተጀምሯል! እባክዎ የሚቀጥለውን ዙር ይጠብቁ።'},
+        room=request.sid,
+    )
     return
 
+  user_id = str(data.get('user_id'))
+  card_id = data.get('card_id')
   try:
-    card_id = int(data.get('card_id'))
+    card_id = int(card_id)
   except Exception:
-    card_id = -1
+    pass
 
-  if card_id < 1 or card_id > 500:
+  if not isinstance(card_id, int) or card_id < 1 or card_id > 500:
     emit(
         'error_msg',
         {'msg': 'የተሳሳተ የካርቴላ ቁጥር! (ከ 1 እስከ 500 ይምረጡ)'},
@@ -1767,79 +1513,50 @@ def handle_select_card(data):
     )
     return
 
-  with state_lock:
-    if game_active:
-      emit(
-          'error_msg',
-          {'msg': 'ጨዋታው ተጀምሯል! እባክዎ የሚቀጥለውን ዙር ይጠብቁ።'},
-          room=request.sid,
-      )
-      return
-
-    user_cards_count = sum(
-        1 for item in sold_cards_in_round if str(item.get('user_id')) == user_id
+  user_cards_count = sum(
+      1 for item in sold_cards_in_round if str(item.get('user_id')) == user_id
+  )
+  if user_cards_count >= 2:
+    emit(
+        'error_msg',
+        {'msg': '⚠️ በአንድ ዙር ቢበዛ 2 ካርቴላ ብቻ መግዛት ይቻላል!'},
+        room=request.sid,
     )
-    if user_cards_count >= 2:
-      emit(
-          'error_msg',
-          {'msg': '⚠️ በአንድ ዙር ቢበዛ 2 ካርቴላ ብቻ መግዛት ይቻላል!'},
-          room=request.sid,
-      )
-      return
+    return
 
-    if card_id in taken_cards_global:
-      emit('error_msg', {'msg': 'ይህ ካርቴላ ተይዟል!'}, room=request.sid)
-      return
+  user = User.query.filter_by(user_id=user_id).first()
+  if not user:
+    emit('error_msg', {'msg': 'ተጠቃሚው አልተገኘም!'}, room=request.sid)
+    return
 
-    try:
-      user = User.query.filter_by(user_id=user_id).with_for_update().first()
-      if not user:
-        emit('error_msg', {'msg': 'ተጠቃሚው አልተገኘም!'}, room=request.sid)
-        return
+  if float(user.balance) < CARD_PRICE:
+    emit(
+        'error_msg',
+        {
+            'msg': (
+                f'⚠️ ለመጫወት ቢያንስ {CARD_PRICE:g} ብር እና ከዚያ በላይ ዲፖዚት ማድረግ'
+                ' አለብዎት!'
+            )
+        },
+        room=request.sid,
+    )
+    return
 
-      if user.is_suspended:
-        emit('error_msg', {'msg': 'አካውንትዎ ታግዷል!'}, room=request.sid)
-        return
+  if card_id in taken_cards_global:
+    emit('error_msg', {'msg': 'ይህ ካርቴላ ተይዟል!'}, room=request.sid)
+    return
 
-      current_bal = round(float(user.balance or 0.0), 2)
-      if current_bal < CARD_PRICE:
-        emit(
-            'error_msg',
-            {
-                'msg': (
-                    '⚠️ ለመጫወት ቢያንስ 10 ብር እና ከዚያ በላይ ዲፖዚት ማድረግ'
-                    ' አለብዎት!'
-                )
-            },
-            room=request.sid,
-        )
-        return
+  user.balance = float(user.balance) - CARD_PRICE
+  db.session.commit()
 
-      if game_active or card_id in taken_cards_global:
-        db.session.rollback()
-        emit('error_msg', {'msg': 'ይህ ካርቴላ ተይዟል ወይም ጨዋታው ጀምሯል!'}, room=request.sid)
-        return
-
-      user.balance = round(current_bal - CARD_PRICE, 2)
-      db.session.commit()
-
-      taken_cards_global.append(card_id)
-      sold_cards_in_round.append({'user_id': user_id, 'card_id': card_id})
-      taken_copy = list(taken_cards_global)
-      timer_copy = game_timer
-      sold_count_copy = len(sold_cards_in_round)
-      new_balance = float(user.balance)
-    except Exception as e:
-      db.session.rollback()
-      print('Select card DB error:', e)
-      emit('error_msg', {'msg': 'ካርቴላ መግዛት አልተቻለም፤ እንደገና ይሞክሩ!'}, room=request.sid)
-      return
+  taken_cards_global.append(card_id)
+  sold_cards_in_round.append({'user_id': user_id, 'card_id': card_id})
 
   matrix = generate_bingo_matrix(card_id)
 
   emit(
       'balance_update',
-      {'user_id': user_id, 'balance': new_balance},
+      {'user_id': user_id, 'balance': float(user.balance)},
       room=request.sid,
   )
   emit(
@@ -1847,14 +1564,14 @@ def handle_select_card(data):
       {
           'card_id': card_id,
           'matrix': matrix,
-          'new_balance': new_balance,
+          'new_balance': float(user.balance),
       },
       room=request.sid,
   )
-  socketio.emit('update_selected_cards', {'taken_cards': taken_copy})
+  socketio.emit('update_selected_cards', {'taken_cards': taken_cards_global})
   socketio.emit(
       'timer_update',
-      {'time_left': timer_copy, 'sold_count': sold_count_copy},
+      {'time_left': game_timer, 'sold_count': len(sold_cards_in_round)},
   )
 
 
@@ -1870,48 +1587,35 @@ def handle_unselect_card(data):
   if not user_id or card_id < 1 or card_id > 500:
     return
 
-  with state_lock:
-    if game_active:
-      emit(
-          'card_unselected',
-          {
-              'success': False,
-              'msg': 'ጨዋታው ስለጀመረ ካርቴላ መቀየር አይቻልም!',
-          },
-          room=request.sid,
-      )
-      return
-
-    owns_card = any(
-        int(c.get('card_id')) == card_id and str(c.get('user_id')) == user_id
-        for c in sold_cards_in_round
+  if game_active:
+    emit(
+        'card_unselected',
+        {'success': False, 'msg': 'ጨዋታው ስለጀመረ ካርቴላ መቀየር አይቻልም!'},
+        room=request.sid,
     )
+    return
 
-    if not owns_card and card_id not in taken_cards_global:
-      return
+  owns_card = any(
+      int(c.get('card_id')) == card_id and str(c.get('user_id')) == user_id
+      for c in sold_cards_in_round
+  )
 
-    try:
-      user = User.query.filter_by(user_id=user_id).with_for_update().first()
-      new_bal = None
-      if user and owns_card:
-        user.balance = round(float(user.balance or 0.0) + CARD_PRICE, 2)
-        db.session.commit()
-        new_bal = float(user.balance)
+  if not owns_card and card_id not in taken_cards_global:
+    return
 
-      if card_id in taken_cards_global:
-        taken_cards_global.remove(card_id)
+  if card_id in taken_cards_global:
+    taken_cards_global.remove(card_id)
 
-      sold_cards_in_round[:] = [
-          c for c in sold_cards_in_round if int(c.get('card_id')) != card_id
-      ]
+  sold_cards_in_round[:] = [
+      c for c in sold_cards_in_round if int(c.get('card_id')) != card_id
+  ]
 
-      taken_copy = list(taken_cards_global)
-      timer_copy = game_timer
-      sold_count_copy = len(sold_cards_in_round)
-    except Exception as e:
-      db.session.rollback()
-      print('Unselect card error:', e)
-      return
+  user = User.query.filter_by(user_id=user_id).first()
+  new_bal = None
+  if user:
+    user.balance = float(user.balance or 0.0) + CARD_PRICE
+    db.session.commit()
+    new_bal = float(user.balance)
 
   socketio.emit(
       'card_unselected',
@@ -1922,10 +1626,10 @@ def handle_unselect_card(data):
           'new_balance': new_bal,
       },
   )
-  socketio.emit('update_selected_cards', {'taken_cards': taken_copy})
+  socketio.emit('update_selected_cards', {'taken_cards': taken_cards_global})
   socketio.emit(
       'timer_update',
-      {'time_left': timer_copy, 'sold_count': sold_count_copy},
+      {'time_left': game_timer, 'sold_count': len(sold_cards_in_round)},
   )
 
 
@@ -1939,6 +1643,7 @@ def generate_bingo_matrix(seed_val):
   except Exception:
     seed_int = 1
 
+  # 🌟 የራሱን Random instance መጠቀም — global random state እንዳይበላሽ
   card_rng = random.Random(seed_int)
 
   b = card_rng.sample(range(1, 16), 5)
@@ -1991,20 +1696,25 @@ def get_winning_cells(matrix, current_drawn_balls):
         except Exception:
           pass
 
+  # Rows
   for r in range(5):
     if all(marked[r][c] for c in range(5)):
       return [[r, c] for c in range(5)]
 
+  # Columns
   for c in range(5):
     if all(marked[r][c] for r in range(5)):
       return [[r, c] for r in range(5)]
 
+  # Main diagonal
   if all(marked[i][i] for i in range(5)):
     return [[i, i] for i in range(5)]
 
+  # Anti-diagonal
   if all(marked[i][4 - i] for i in range(5)):
     return [[i, 4 - i] for i in range(5)]
 
+  # Four corners
   if (
       marked[0][0]
       and marked[0][4]
@@ -2028,74 +1738,60 @@ def finalize_round_winners():
       winner_finalize_scheduled = False
       if not round_winners:
         return
-      winners_snapshot = list(round_winners)
-      round_winners = []
 
-    with state_lock:
+      winners_snapshot = list(round_winners)
       sold_count_snapshot = len(sold_cards_in_round)
       drawn_snapshot = list(drawn_balls)
+      last_drawn_ball = drawn_snapshot[-1] if drawn_snapshot else None
+      formatted_closing_ball = (
+          format_bingo_ball(last_drawn_ball) if last_drawn_ball else 'N/A'
+      )
+
       game_active = False
+      round_winners = []
       sold_cards_in_round = []
       drawn_balls = []
       taken_cards_global = []
       round_finished_event.set()
 
-    last_drawn_ball = drawn_snapshot[-1] if drawn_snapshot else None
-    formatted_closing_ball = (
-        format_bingo_ball(last_drawn_ball) if last_drawn_ball else 'N/A'
-    )
-
     total_pool = sold_count_snapshot * CARD_PRICE
-    total_prize = max(round(total_pool * 0.90, 2), 8.0)
+    total_prize = max(total_pool * PRIZE_SHARE, 8)
 
     num_winners = len(winners_snapshot)
     prize_per_winner = round(total_prize / num_winners, 2)
 
     winner_details = []
 
-    try:
-      for winner in winners_snapshot:
-        uid = winner['user_id']
-        cid = winner['card_id']
-        w_ball = winner.get('winning_ball') or formatted_closing_ball
+    for winner in winners_snapshot:
+      uid = winner['user_id']
+      cid = winner['card_id']
+      w_ball = winner.get('winning_ball') or formatted_closing_ball
 
-        user = User.query.filter_by(user_id=uid).with_for_update().first()
-        if user:
-          user.balance = round(float(user.balance or 0.0) + float(prize_per_winner), 2)
-          full_name = user.full_name or f'ተጫዋች {uid}'
-          new_bal = float(user.balance)
-        else:
-          full_name = f'ተጫዋች {uid}'
-          new_bal = None
-
-        matrix = generate_bingo_matrix(cid)
-        win_cells = get_winning_cells(matrix, drawn_snapshot)
-
-        winner_details.append({
-            'user_id': uid,
-            'winner_name': full_name,
-            'card_id': cid,
-            'card_matrix': matrix,
-            'winning_cells': win_cells,
-            'drawn_balls': drawn_snapshot,
-            'prize': prize_per_winner,
-            'winning_ball': w_ball,
-            'closed_msg': f'አሸናፊው {full_name} በቁጥር {w_ball} ተዘግቷል!',
-            '_new_balance': new_bal,
-        })
-
-      db.session.commit()
-    except Exception as e:
-      db.session.rollback()
-      print('Finalize winners DB error:', e)
-
-    for w_item in winner_details:
-      if w_item.get('_new_balance') is not None:
+      user = User.query.filter_by(user_id=uid).first()
+      if user:
+        user.balance = float(user.balance) + float(prize_per_winner)
+        db.session.commit()
+        full_name = user.full_name or f'ተጫዋች {uid}'
         socketio.emit(
-            'balance_update',
-            {'user_id': w_item['user_id'], 'balance': w_item['_new_balance']},
+            'balance_update', {'user_id': uid, 'balance': float(user.balance)}
         )
-      w_item.pop('_new_balance', None)
+      else:
+        full_name = f'ተጫዋች {uid}'
+
+      matrix = generate_bingo_matrix(cid)
+      win_cells = get_winning_cells(matrix, drawn_snapshot)
+
+      winner_details.append({
+          'user_id': uid,
+          'winner_name': full_name,
+          'card_id': cid,
+          'card_matrix': matrix,
+          'winning_cells': win_cells,
+          'drawn_balls': drawn_snapshot,
+          'prize': prize_per_winner,
+          'winning_ball': w_ball,
+          'closed_msg': f'አሸናፊው {full_name} በቁጥር {w_ball} ተዘግቷል!',
+      })
 
     winners_names = ', '.join([w['winner_name'] for w in winner_details])
     closing_summary = (
@@ -2126,49 +1822,33 @@ def finalize_round_winners():
 
 @socketio.on('claim_bingo')
 def handle_claim_bingo(data):
-  global round_winners, winner_finalize_scheduled, invalid_claimed_cards
-
-  user_id = str(data.get('user_id') or '').strip()
-  if not user_id:
-    return
-
+  global game_active, round_winners, winner_finalize_scheduled, invalid_claimed_cards
+  user_id = str(data.get('user_id'))
+  raw_card_id = data.get('card_id')
   try:
-    card_id = int(data.get('card_id'))
+    card_id = int(raw_card_id)
   except Exception:
+    card_id = raw_card_id
+  board = data.get('board')
+
+  if not game_active:
     return
 
-  with state_lock:
-    active_copy = game_active
-    balls_copy = list(drawn_balls)
-    owns_card = any(
-        int(c.get('card_id', -1)) == card_id and str(c.get('user_id')) == user_id
-        for c in sold_cards_in_round
+  if card_id in invalid_claimed_cards:
+    emit(
+        'bingo_error_response',
+        {
+            'msg': f'⚠️ ካርቴላ #{card_id} የተሳሳተ ቢንጎ በማለቱ በዚህ ዙር ታግዷል!',
+            'card_id': card_id,
+        },
+        room=request.sid,
     )
-
-  if not active_copy or not owns_card:
     return
 
-  with winner_lock:
-    if card_id in invalid_claimed_cards:
-      emit(
-          'bingo_error_response',
-          {
-              'msg': (
-                  f'⚠️ ካርቴላ #{card_id} የተሳሳተ ቢንጎ በማለቱ በዚህ ዙር ታግዷል!'
-              ),
-              'card_id': card_id,
-          },
-          room=request.sid,
-      )
-      return
-
-  official_matrix = generate_bingo_matrix(card_id)
-  is_valid_win = len(get_winning_cells(official_matrix, balls_copy)) > 0
-
-  if is_valid_win:
+  if check_bingo_win(board, drawn_balls):
     should_schedule = False
     current_last_ball = (
-        format_bingo_ball(balls_copy[-1]) if balls_copy else 'N/A'
+        format_bingo_ball(drawn_balls[-1]) if drawn_balls else 'N/A'
     )
     with winner_lock:
       already_claimed = any(
@@ -2189,8 +1869,7 @@ def handle_claim_bingo(data):
     if should_schedule:
       socketio.start_background_task(_delayed_finalize_winners)
   else:
-    with winner_lock:
-      invalid_claimed_cards.add(card_id)
+    invalid_claimed_cards.add(card_id)
     emit(
         'bingo_error_response',
         {
@@ -2204,14 +1883,71 @@ def handle_claim_bingo(data):
     )
 
 
+def check_bingo_win(board, current_drawn_balls):
+  if not board or not isinstance(board, list):
+    return False
+  try:
+    if len(board) != 5:
+      return False
+
+    marked_board = []
+    drawn_set = {int(b) for b in current_drawn_balls}
+
+    for r in range(5):
+      row_vals = []
+      for c in range(5):
+        val = board[r][c]
+        if val == 'FREE' or val is True or val == 1 or val == 'True':
+          row_vals.append(True)
+        elif isinstance(val, (int, float, str)) and str(val).isdigit():
+          num = int(val)
+          row_vals.append(num in drawn_set)
+        else:
+          row_vals.append(False)
+      marked_board.append(row_vals)
+
+    for r in range(5):
+      if all(marked_board[r][c] for c in range(5)):
+        return True
+
+    for c in range(5):
+      if all(marked_board[r][c] for r in range(5)):
+        return True
+
+    if all(marked_board[i][i] for i in range(5)):
+      return True
+
+    if all(marked_board[i][4 - i] for i in range(5)):
+      return True
+
+    if (
+        marked_board[0][0]
+        and marked_board[0][4]
+        and marked_board[4][0]
+        and marked_board[4][4]
+    ):
+      return True
+
+  except Exception as e:
+    print('Check Bingo Error:', e)
+  return False
+
+
 @app.route('/')
 def index():
-  return render_template('index.html')
+  return render_template(
+      'index.html',
+      card_price=CARD_PRICE,
+      prize_share_pct=int(PRIZE_SHARE * 100),
+      telebirr_code=TELEBIRR_MERCHANT_CODE,
+      cbe_code=CBE_MERCHANT_CODE,
+      min_withdraw=MIN_WITHDRAW_AMOUNT,
+  )
 
 
 @app.route('/admin', methods=['GET'])
 def admin_dashboard():
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return redirect(url_for('admin_login'))
 
   try:
@@ -2221,8 +1957,10 @@ def admin_dashboard():
     revenue_result = (
         db.session.query(func.sum(Transaction.amount))
         .filter(
-            Transaction.type == 'deposit',
-            Transaction.status == 'completed',
+            sa.or_(
+                Transaction.type == 'deposit', Transaction.status == 'completed'
+            ),
+            Transaction.status != 'rejected',
         )
         .scalar()
     )
@@ -2237,7 +1975,7 @@ def admin_dashboard():
     )
     total_withdrawals = float(withdrawal_result or 0.0)
 
-    total_profit = round(total_revenue * 0.25, 2)
+    total_profit = total_revenue * (1.0 - PRIZE_SHARE)
 
     pending_deposits = Deposit.query.filter_by(status='Pending').all()
     pending_withdrawals = Transaction.query.filter_by(
@@ -2280,7 +2018,7 @@ def admin_dashboard():
 
 @app.route('/admin/users', methods=['GET'])
 def admin_users():
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return redirect(url_for('admin_login'))
 
   status_filter = request.args.get('status', 'all')
@@ -2301,140 +2039,115 @@ def admin_users():
 
 @app.route('/admin/users/<user_id>/update-status', methods=['POST'])
 def admin_update_user_status(user_id):
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
   data = request.get_json() or {}
   new_status = data.get('status')
 
-  try:
-    user = User.query.filter_by(user_id=user_id).first()
-    if not user and str(user_id).isdigit():
-      user = User.query.filter_by(id=int(user_id)).first()
-    if not user:
-      return jsonify({'success': False, 'message': 'ተጠቃሚው አልተገኘም'})
+  user = User.query.filter_by(user_id=user_id).first()
+  if not user and str(user_id).isdigit():
+    user = User.query.filter_by(id=int(user_id)).first()
+  if not user:
+    return jsonify({'success': False, 'message': 'ተጠቃሚው አልተገኘም'})
 
-    if new_status == 'suspended':
-      user.is_suspended = True
-      user.is_active = False
-    elif new_status == 'active':
-      user.is_suspended = False
-      user.is_active = True
-    elif new_status == 'kyc_verify':
-      user.kyc_verified = True
+  if new_status == 'suspended':
+    user.is_suspended = True
+    user.is_active = False
+  elif new_status == 'active':
+    user.is_suspended = False
+    user.is_active = True
+  elif new_status == 'kyc_verify':
+    user.kyc_verified = True
 
-    db.session.commit()
-    return jsonify({'success': True, 'message': 'የተጠቃሚው ስታተስ ተዘምኗል!'})
-  except Exception as e:
-    db.session.rollback()
-    print('Update user status error:', e)
-    return jsonify({'success': False, 'message': 'ስታተስ ማዘመን አልተቻለም!'})
+  db.session.commit()
+  return jsonify({'success': True, 'message': 'የተጠቃሚው ስታተስ ተዘምኗል!'})
 
 
 @app.route('/admin/password-reset/<int:req_id>/action', methods=['POST'])
 def admin_password_reset_action(req_id):
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
   data = request.get_json() or {}
   action = data.get('action')
 
-  try:
-    req_item = PasswordResetRequest.query.get(req_id)
-    if not req_item:
-      return jsonify({'success': False, 'message': 'ጥያቄው አልተገኘም'})
+  req_item = PasswordResetRequest.query.get(req_id)
+  if not req_item:
+    return jsonify({'success': False, 'message': 'ጥያቄው አልተገኘም'})
 
-    if action == 'resolve':
-      req_item.status = 'Resolved'
-      db.session.commit()
-      return jsonify({'success': True, 'message': 'ጥያቄው ተጠናቋል!'})
-    elif action == 'delete':
-      db.session.delete(req_item)
-      db.session.commit()
-      return jsonify({'success': True, 'message': 'ጥያቄው ተሰርዟል!'})
+  if action == 'resolve':
+    req_item.status = 'Resolved'
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'ጥያቄው ተጠናቋል!'})
+  elif action == 'delete':
+    db.session.delete(req_item)
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'ጥያቄው ተሰርዟል!'})
 
-    return jsonify({'success': False, 'message': 'ልክ ያልሆነ እርምጃ'})
-  except Exception as e:
-    db.session.rollback()
-    print('Password reset action error:', e)
-    return jsonify({'success': False, 'message': 'ስህተት ተፈጥሯል!'})
+  return jsonify({'success': False, 'message': 'ልክ ያልሆነ እርምጃ'})
 
 
 @app.route('/admin/transaction/<int:tx_id>/action', methods=['POST'])
 def admin_transaction_action(tx_id):
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
   data = request.get_json() or {}
   action = data.get('action') or request.form.get('action')
 
-  try:
-    tx = Transaction.query.filter_by(id=tx_id).with_for_update().first()
-    if not tx:
-      return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አልተገኘም'})
+  tx = Transaction.query.get(tx_id)
+  if not tx:
+    return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አልተገኘም'})
 
-    user = User.query.filter_by(user_id=tx.user_id).with_for_update().first()
+  user = User.query.filter_by(user_id=tx.user_id).first()
 
-    if action in ('approve', 'complete'):
-      if tx.type == 'withdrawal':
-        if tx.status == 'completed':
-          return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'})
-        if tx.status == 'rejected':
-          return jsonify({'success': False, 'message': 'ትራንዛክሽኑ ተሰርዟል/ተቀባይነት አላገኘም!'})
-        tx.status = 'completed'
-        db.session.commit()
+  if action in ('approve', 'complete'):
+    if tx.type == 'withdrawal':
+      if tx.status == 'completed':
+        return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'})
+      if not user:
+        return jsonify({'success': False, 'message': 'ተጠቃሚው አልተገኘም'})
+      if float(user.balance) < float(tx.amount):
+        return jsonify({'success': False, 'message': 'ተጠቃሚው በቂ ባላንስ የለውም!'})
 
-        send_telegram_notification(
-            f'✅ *ዊዝድሮ ጥያቄ ጸደቀ*\n- ተጠቃሚ: `{tx.user_id}`\n- የተወጣው'
-            f' መጠን: *{tx.amount} ብር*'
-        )
-        return jsonify({'success': True, 'message': 'ትራንዛክሽኑ ጸድቋል!'})
+      user.balance = float(user.balance) - float(tx.amount)
+      tx.status = 'completed'
 
-      elif tx.type == 'deposit':
-        if tx.status == 'completed':
-          return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'})
-        tx.status = 'completed'
-        new_bal = None
-        if user:
-          user.balance = round(float(user.balance or 0.0) + float(tx.amount), 2)
-          new_bal = float(user.balance)
-        db.session.commit()
+      socketio.emit(
+          'balance_update',
+          {'user_id': user.user_id, 'balance': float(user.balance)},
+      )
+      send_telegram_notification(
+          f'✅ *ዊዝድሮ ጥያቄ ጸደቀ*\n- ተጠቃሚ: `{user.user_id}`\n- የተወጣው'
+          f' መጠን: *{tx.amount} ብር*'
+      )
 
-        if new_bal is not None:
-          socketio.emit(
-              'balance_update',
-              {'user_id': tx.user_id, 'balance': new_bal},
-          )
-        return jsonify({'success': True, 'message': 'ትራንዛክሽኑ ጸድቋል!'})
-
-    elif action in ('reject', 'delete'):
-      if tx.status == 'rejected':
-        return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ተሰርዟል!'})
-      new_bal = None
-      if tx.type == 'withdrawal' and tx.status == 'pending' and user:
-        user.balance = round(float(user.balance or 0.0) + float(tx.amount), 2)
-        new_bal = float(user.balance)
-
-      tx.status = 'rejected'
-      db.session.commit()
-
-      if new_bal is not None:
+    elif tx.type == 'deposit':
+      if tx.status == 'completed':
+        return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'})
+      tx.status = 'completed'
+      if user:
+        user.balance = float(user.balance) + float(tx.amount)
         socketio.emit(
             'balance_update',
-            {'user_id': tx.user_id, 'balance': new_bal},
+            {'user_id': user.user_id, 'balance': float(user.balance)},
         )
-      return jsonify({'success': True, 'message': 'ትራንዛክሽኑ ተሰርዟል!'})
 
-    return jsonify({'success': False, 'message': 'ልክ ያልሆነ እርምጃ'})
-  except Exception as e:
-    db.session.rollback()
-    print('Admin transaction action error:', e)
-    return jsonify({'success': False, 'message': 'የዳታቤዝ ስህተት አጋጥሟል!'})
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'ትራንዛክሽኑ ጸድቋል!'})
+
+  elif action in ('reject', 'delete'):
+    tx.status = 'rejected'
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'ትራንዛክሽኑ ተሰርዟል!'})
+
+  return jsonify({'success': False, 'message': 'ልክ ያልሆነ እርምጃ'})
 
 
 @app.route('/admin/broadcast', methods=['POST'])
 def admin_broadcast_api():
-  if not is_admin_authenticated():
+  if not session.get('is_admin') and not session.get('admin_logged'):
     return jsonify({'success': False, 'message': 'Unauthorized'}), 403
 
   message = request.form.get('message', '')
@@ -2442,10 +2155,7 @@ def admin_broadcast_api():
 
   if not message and not media_file:
     return (
-        jsonify({
-            'success': False,
-            'message': 'እባክዎ የመልዕክት ጽሁፍ ወይም ፋይል ያስገቡ!',
-        }),
+        jsonify({'success': False, 'message': 'እባክዎ የመልዕክት ጽሁፍ ወይም ፋይል ያስገቡ!'}),
         400,
     )
 
@@ -2518,19 +2228,13 @@ def admin_broadcast_api():
           print(f'Telegram broadcast error for user {chat_id}: {ex}')
 
     return (
-        jsonify({
-            'success': True,
-            'message': 'ብሮድካስቱ በቴሌግራም እና በዌብሳይት በተሳካ ሁኔታ ተልኳል!',
-        }),
+        jsonify({'success': True, 'message': 'ብሮድካስቱ በቴሌግራም እና በዌብሳይት በተሳካ ሁኔታ ተልኳል!'}),
         200,
     )
 
   except Exception as e:
     print('Broadcast Route Error:', e)
-    return (
-        jsonify({'success': False, 'message': 'የብሮድካስት ስህተት አጋጥሟል!'}),
-        500,
-    )
+    return jsonify({'success': False, 'message': 'የብሮድካስት ስህተት አጋጥሟል!'}), 500
 
 
 @app.route('/admin/logout', methods=['GET'])
@@ -2546,18 +2250,18 @@ def admin_login():
   error_msg = None
   if request.method == 'POST':
     username = (request.form.get('username') or '').strip()
-    password = request.form.get('password') or ''
+    password = (request.form.get('password') or '').strip()
 
-    if ADMIN_SECRET_PASSWORD and hmac.compare_digest(password, ADMIN_SECRET_PASSWORD) and (
-        username == 'admin' or username == 'Biruk'
-    ):
+    if not ADMIN_SECRET_PASSWORD:
+      error_msg = 'ADMIN_PASSWORD በ Environment Variable ላይ አልተዋቀረም!'
+    elif password == ADMIN_SECRET_PASSWORD and username in ADMIN_ALLOWED_USERS:
       session['admin_logged'] = True
       session['is_admin'] = True
       return redirect(url_for('admin_dashboard'))
     else:
       error_msg = 'የተሳሳተ መግቢያ ስም ወይም የይለፍ ቃል!'
 
-  return render_template('admin_login.html', error_msg=error_msg)
+  return render_template('admin_login.html', error=error_msg, error_msg=error_msg)
 
 
 if __name__ == '__main__':
