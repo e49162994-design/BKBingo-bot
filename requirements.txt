@@ -10,6 +10,6 @@ werkzeug==3.0.3
 gevent==23.9.1
 gevent-websocket==0.10.1
 psycopg2-binary==2.9.9
-cryptography
 psycopg[binary]
+cryptography
 Flask-Mail==0.9.1
