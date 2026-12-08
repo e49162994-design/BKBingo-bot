@@ -28,22 +28,37 @@ app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'bkbingo_secret_key_2026
 # SMTP (Flask-Mail) Configuration
 app.config['MAIL_SERVER'] = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
 app.config['MAIL_PORT'] = int(os.environ.get('MAIL_PORT', 587))
-app.config['MAIL_USE_TLS'] = os.environ.get('MAIL_USE_TLS', 'true').lower() == 'true'
-app.config['MAIL_USERNAME'] = os.environ.get('EMAIL_USER', 'your_email@gmail.com')
-app.config['MAIL_PASSWORD'] = os.environ.get('EMAIL_PASS', 'your_app_password')
-app.config['MAIL_DEFAULT_SENDER'] = (
-    os.environ.get('MAIL_DEFAULT_SENDER')
-    or os.environ.get('EMAIL_USER', 'your_email@gmail.com')
+app.config['MAIL_USE_TLS'] = (
+    os.environ.get('MAIL_USE_TLS', 'true').lower() == 'true'
 )
+app.config['MAIL_USERNAME'] = os.environ.get(
+    'EMAIL_USER', 'your_email@gmail.com'
+)
+app.config['MAIL_PASSWORD'] = os.environ.get('EMAIL_PASS', 'your_app_password')
+app.config['MAIL_DEFAULT_SENDER'] = os.environ.get(
+    'MAIL_DEFAULT_SENDER'
+) or os.environ.get('EMAIL_USER', 'your_email@gmail.com')
 
 mail = Mail(app)
 
-database_url = os.environ.get('DATABASE_URL', 'sqlite:///bkbingo.db')
-if database_url.startswith('postgres://'):
-  database_url = database_url.replace('postgres://', 'postgresql://', 1)
+database_url = os.environ.get('DATABASE_URL', '').strip()
+if not database_url:
+  # Local development ብቻ እንዲጠቀም፤ Render ላይ DATABASE_URL እንዲኖር ይጠበቃል
+  database_url = 'sqlite:///bkbingo.db'
+else:
+  if database_url.startswith('postgres://'):
+    database_url = database_url.replace('postgres://', 'postgresql://', 1)
+  if database_url.startswith('postgresql+psycopg://'):
+    database_url = database_url.replace(
+        'postgresql+psycopg://', 'postgresql://', 1
+    )
 
 app.config['SQLALCHEMY_DATABASE_URI'] = database_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+    'pool_pre_ping': True,
+    'pool_recycle': 280,
+}
 
 db = SQLAlchemy(app)
 socketio = SocketIO(app, cors_allowed_origins='*', async_mode='gevent')
@@ -60,7 +75,9 @@ ADMIN_ALLOWED_USERS = {
 
 MERCHANT_KEYWORDS = [
     k.strip().upper()
-    for k in os.environ.get('MERCHANT_KEYWORDS', 'BIRUK RETA,BIRUK RETA DARGE').split(',')
+    for k in os.environ.get(
+        'MERCHANT_KEYWORDS', 'BIRUK RETA,BIRUK RETA DARGE'
+    ).split(',')
     if k.strip()
 ]
 TELEBIRR_MERCHANT_CODE = os.environ.get('TELEBIRR_MERCHANT_CODE', '609446')
@@ -88,7 +105,9 @@ round_winners = []
 invalid_claimed_cards = set()  # 🌟 የተሳሳተ ቢንጎ (False Bingo) ያሰሙ ካርቴላዎች መዝገብ
 winner_lock = threading.Lock()
 winner_finalize_scheduled = False
-round_finished_event = threading.Event()  # 🌟 ዙሩ ሲጠናቀቅ loop ወዲያውኑ ወደ አዲስ ዙር እንዲሸጋገር
+round_finished_event = (
+    threading.Event()
+)  # 🌟 ዙሩ ሲጠናቀቅ loop ወዲያውኑ ወደ አዲስ ዙር እንዲሸጋገር
 
 
 def background_game_loop():
@@ -99,7 +118,9 @@ def background_game_loop():
 
       with winner_lock:
         round_winners = []
-        invalid_claimed_cards = set()  # 🌟 አዲስ ዙር ሲጀምር የታገዱ ካርቴላዎች ማህደር ይጸዳል
+        invalid_claimed_cards = (
+            set()
+        )  # 🌟 አዲስ ዙር ሲጀምር የታገዱ ካርቴላዎች ማህደር ይጸዳል
         winner_finalize_scheduled = False
 
       game_active = False
@@ -162,9 +183,6 @@ def background_game_loop():
 
 def start_background_loop():
   socketio.start_background_task(background_game_loop)
-
-
-start_background_loop()
 
 
 class User(db.Model):
@@ -250,41 +268,73 @@ with app.app_context():
   db.create_all()
   try:
     db.session.execute(
-        sa.text('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;')
+        sa.text(
+            'ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN'
+            ' DEFAULT TRUE;'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN DEFAULT FALSE;')
+        sa.text(
+            'ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN'
+            ' DEFAULT FALSE;'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_verified BOOLEAN DEFAULT FALSE;')
+        sa.text(
+            'ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_verified BOOLEAN'
+            ' DEFAULT FALSE;'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS account VARCHAR(100);')
+        sa.text(
+            'ALTER TABLE transactions ADD COLUMN IF NOT EXISTS account'
+            ' VARCHAR(100);'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE transactions ADD COLUMN IF NOT EXISTS method VARCHAR(50);')
+        sa.text(
+            'ALTER TABLE transactions ADD COLUMN IF NOT EXISTS method'
+            ' VARCHAR(50);'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE deposits ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;')
+        sa.text(
+            'ALTER TABLE deposits ADD COLUMN IF NOT EXISTS created_at'
+            ' TIMESTAMP DEFAULT CURRENT_TIMESTAMP;'
+        )
     )
 
     db.session.execute(
-        sa.text('ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS full_name VARCHAR(150);')
+        sa.text(
+            'ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS full_name'
+            ' VARCHAR(150);'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS username VARCHAR(100);')
+        sa.text(
+            'ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS username'
+            ' VARCHAR(100);'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS subject VARCHAR(200);')
+        sa.text(
+            'ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS subject'
+            ' VARCHAR(200);'
+        )
     )
     db.session.execute(
-        sa.text('ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_reply TEXT;')
+        sa.text(
+            'ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_reply'
+            ' TEXT;'
+        )
     )
 
     db.session.commit()
   except Exception as e:
     db.session.rollback()
     print('Column migration notice:', e)
+
+start_background_loop()
 
 
 def send_telegram_notification(message, reply_markup=None):
@@ -515,14 +565,20 @@ def handle_telegram_auto_login(data):
 
     if not user:
       existing_by_uname = User.query.filter_by(username=username).first()
-      if existing_by_uname and str(existing_by_uname.phone or '').startswith('TG_'):
+      if existing_by_uname and str(existing_by_uname.phone or '').startswith(
+          'TG_'
+      ):
         old_uid = existing_by_uname.user_id
         existing_by_uname.user_id = tg_id
         existing_by_uname.full_name = full_name
         if old_uid and old_uid != tg_id:
           Deposit.query.filter_by(user_id=old_uid).update({'user_id': tg_id})
-          Transaction.query.filter_by(user_id=old_uid).update({'user_id': tg_id})
-          SupportTicket.query.filter_by(user_id=old_uid).update({'user_id': tg_id})
+          Transaction.query.filter_by(user_id=old_uid).update(
+              {'user_id': tg_id}
+          )
+          SupportTicket.query.filter_by(user_id=old_uid).update(
+              {'user_id': tg_id}
+          )
         user = existing_by_uname
       else:
         user = User(
@@ -654,8 +710,12 @@ def handle_link_telegram_account(data):
     existing_user.user_id = tg_id
     if old_existing_uid and old_existing_uid != tg_id:
       Deposit.query.filter_by(user_id=old_existing_uid).update({'user_id': tg_id})
-      Transaction.query.filter_by(user_id=old_existing_uid).update({'user_id': tg_id})
-      SupportTicket.query.filter_by(user_id=old_existing_uid).update({'user_id': tg_id})
+      Transaction.query.filter_by(user_id=old_existing_uid).update(
+          {'user_id': tg_id}
+      )
+      SupportTicket.query.filter_by(user_id=old_existing_uid).update(
+          {'user_id': tg_id}
+      )
 
     db.session.commit()
 
@@ -666,7 +726,9 @@ def handle_link_telegram_account(data):
         'auth_response',
         {
             'success': True,
-            'msg': f'አካውንትዎ በተሳካ ሁኔታ ተያይዟል! ቀሪ ሂሳብዎ: {existing_user.balance} ETB',
+            'msg': (
+                f'አካውንትዎ በተሳካ ሁኔታ ተያይዟል! ቀሪ ሂሳብዎ: {existing_user.balance} ETB'
+            ),
             'user_id': existing_user.user_id,
             'balance': float(existing_user.balance or 0.0),
             'full_name': existing_user.full_name,
@@ -788,7 +850,10 @@ def handle_send_otp_request(data):
   if not user or not user.email:
     emit(
         'otp_sent_response',
-        {'success': False, 'msg': 'ይህ አካውንት ወይም የተያያዘ ኢሜይል በሲስተሙ ውስጥ አልተገኘም!'},
+        {
+            'success': False,
+            'msg': 'ይህ አካውንት ወይም የተያያዘ ኢሜይል በሲስተሙ ውስጥ አልተገኘም!',
+        },
         room=request.sid,
     )
     return
@@ -813,7 +878,9 @@ def handle_send_otp_request(data):
         'otp_sent_response',
         {
             'success': True,
-            'msg': f'የማረጋገጫ ኮድ (OTP) በኢሜይል አድራሻዎ ({user.email}) ተልኳል።',
+            'msg': (
+                f'የማረጋገጫ ኮድ (OTP) በኢሜይል አድራሻዎ ({user.email}) ተልኳል።'
+            ),
         },
         room=request.sid,
     )
@@ -822,7 +889,10 @@ def handle_send_otp_request(data):
     print('SMTP Email Send Error:', e)
     emit(
         'otp_sent_response',
-        {'success': False, 'msg': 'ኢሜይል መላክ አልተቻለም፤ እባክዎ የ SMTP ቅንብሮችዎን ይፈትሹ!'},
+        {
+            'success': False,
+            'msg': 'ኢሜይል መላክ አልተቻለም፤ እባክዎ የ SMTP ቅንብሮችዎን ይፈትሹ!',
+        },
         room=request.sid,
     )
 
@@ -893,7 +963,10 @@ def handle_verify_otp_and_reset(data):
       'password_reset_response',
       {
           'success': True,
-          'msg': 'የይለፍ ቃልዎ በተሳካ ሁኔታ ተቀይሯል! አሁን በአዲሱ የይለፍ ቃልዎ መግባት ይችላሉ።',
+          'msg': (
+              'የይለፍ ቃልዎ በተሳካ ሁኔታ ተቀይሯል! አሁን በአዲሱ የይለፍ ቃልዎ መግባት'
+              ' ይችላሉ።'
+          ),
       },
       room=request.sid,
   )
@@ -924,7 +997,9 @@ def get_user_history():
           'type': f"ዲፖዚት ({d.method or 'Telebirr'})",
           'amount': f'+{d.amount} ETB',
           'status': d.status,
-          'date': d.created_at.strftime('%Y-%m-%d %H:%M') if d.created_at else 'N/A',
+          'date': (
+              d.created_at.strftime('%Y-%m-%d %H:%M') if d.created_at else 'N/A'
+          ),
       })
 
     for t in transactions:
@@ -933,7 +1008,9 @@ def get_user_history():
           'type': f"{t.type.capitalize()} ({t.method or 'N/A'})",
           'amount': f'{sign}{t.amount} ETB',
           'status': t.status,
-          'date': t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else 'N/A',
+          'date': (
+              t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else 'N/A'
+          ),
       })
 
     return jsonify({'success': True, 'history': history_list}), 200
@@ -975,7 +1052,12 @@ def api_submit_support():
     )
     send_telegram_notification(admin_msg)
 
-    return jsonify({'success': True, 'message': 'የድጋፍ ጥያቄዎ በተሳካ ሁኔታ ተልኳል!'}), 200
+    return (
+        jsonify(
+            {'success': True, 'message': 'የድጋፍ ጥያቄዎ በተሳካ ሁኔታ ተልኳል!'}
+        ),
+        200,
+    )
   except Exception as e:
     db.session.rollback()
     print('Support Submission Error:', e)
@@ -1013,7 +1095,11 @@ def handle_submit_support_ticket(data):
         f'- **መልዕክት:** {message}'
     )
     send_telegram_notification(admin_msg)
-    emit('support_response', {'success': True, 'msg': 'ጥያቄዎ ገብቷል!'}, room=request.sid)
+    emit(
+        'support_response',
+        {'success': True, 'msg': 'ጥያቄዎ ገብቷል!'},
+        room=request.sid,
+    )
   except Exception as e:
     db.session.rollback()
     print('Support Ticket Error:', e)
@@ -1080,7 +1166,9 @@ def get_user_support_tickets():
           'message': t.message,
           'status': t.status,
           'admin_reply': t.admin_reply,
-          'created_at': t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else '',
+          'created_at': (
+              t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else ''
+          ),
       }
       for t in tickets
   ]
@@ -1251,13 +1339,20 @@ def handle_request_deposit(data):
     user_id = str(data.get('user_id'))
     user_entered_amount = float(data.get('amount', 0))
     sms_text = data.get('sms_text', '')
-    tx_ref = (data.get('tx_ref') or data.get('transaction_ref') or '').strip().upper()
+    tx_ref = (
+        (data.get('tx_ref') or data.get('transaction_ref') or '')
+        .strip()
+        .upper()
+    )
     method = data.get('method', 'Telebirr/CBE Merchant')
 
     if not user_id or user_entered_amount <= 0 or not sms_text:
       emit(
           'deposit_response',
-          {'status': 'error', 'message': '⚠️ እባክዎ ሙሉ መረጃ እና የኤስኤምኤስ ደረሰኝ በትክክል ይሙሉ!'},
+          {
+              'status': 'error',
+              'message': '⚠️ እባክዎ ሙሉ መረጃ እና የኤስኤምኤስ ደረሰኝ በትክክል ይሙሉ!',
+          },
           room=request.sid,
       )
       return
@@ -1268,7 +1363,10 @@ def handle_request_deposit(data):
     if not extracted_tid:
       emit(
           'deposit_response',
-          {'status': 'error', 'message': '❌ የተሳሳተ ወይም ያልተረጋገጠ ደረሰኝ ነው! (TID አልተገኘም)'},
+          {
+              'status': 'error',
+              'message': '❌ የተሳሳተ ወይም ያልተረጋገጠ ደረሰኝ ነው! (TID አልተገኘም)',
+          },
           room=request.sid,
       )
       return
@@ -1280,7 +1378,10 @@ def handle_request_deposit(data):
           'deposit_response',
           {
               'status': 'error',
-              'message': '❌ ይህ የክፍያ ደረሰኝ (TID) ከዚህ በፊት ጥቅም ላይ ውሏል! (Duplicate Receipt)',
+              'message': (
+                  '❌ ይህ የክፍያ ደረሰኝ (TID) ከዚህ በፊት ጥቅም ላይ ውሏል!'
+                  ' (Duplicate Receipt)'
+              ),
           },
           room=request.sid,
       )
@@ -1307,14 +1408,21 @@ def handle_request_deposit(data):
         return
       actual_amount = verified_sms.amount
     else:
-      if extracted_amount > 0 and float(extracted_amount) != float(user_entered_amount):
+      if extracted_amount > 0 and float(extracted_amount) != float(
+          user_entered_amount
+      ):
         emit(
             'deposit_response',
-            {'status': 'error', 'message': '❌ የገባው የብር መጠን ከደረሰኙ መጠን ጋር አይዛመድም!'},
+            {
+                'status': 'error',
+                'message': '❌ የገባው የብር መጠን ከደረሰኙ መጠን ጋር አይዛመድም!',
+            },
             room=request.sid,
         )
         return
-      actual_amount = user_entered_amount if user_entered_amount > 0 else extracted_amount
+      actual_amount = (
+          user_entered_amount if user_entered_amount > 0 else extracted_amount
+      )
 
     if actual_amount <= 0:
       emit(
@@ -1370,7 +1478,10 @@ def handle_request_deposit(data):
         'deposit_response',
         {
             'status': 'success',
-            'message': f'🎉 የ {actual_amount} ብር ዲፖዚትዎ በትክክል ተረጋግጦ አካውንትዎ ላይ ተጨምሯል!',
+            'message': (
+                f'🎉 የ {actual_amount} ብር ዲፖዚትዎ በትክክል ተረጋግጦ አካውንትዎ ላይ'
+                ' ተጨምሯል!'
+            ),
             'dep_id': deposit.id,
         },
         room=request.sid,
@@ -1406,7 +1517,10 @@ def handle_request_withdrawal(data):
           'withdrawal_response',
           {
               'success': False,
-              'msg': f'⚠️ ዝቅተኛው የማውጣት መጠን {MIN_WITHDRAW_AMOUNT:g} ብር እና ከዚያ በላይ መሆን አለበት!',
+              'msg': (
+                  f'⚠️ ዝቅተኛው የማውጣት መጠን {MIN_WITHDRAW_AMOUNT:g} ብር እና ከዚያ'
+                  ' በላይ መሆን አለበት!'
+              ),
           },
           room=request.sid,
       )
@@ -1424,7 +1538,10 @@ def handle_request_withdrawal(data):
     if float(user.balance) < amount:
       emit(
           'withdrawal_response',
-          {'success': False, 'msg': f'⚠️ በቂ ቀሪ ሂሳብ የለዎትም! (ያሎት: {user.balance} ETB)'},
+          {
+              'success': False,
+              'msg': f'⚠️ በቂ ቀሪ ሂሳብ የለዎትም! (ያሎት: {user.balance} ETB)',
+          },
           room=request.sid,
       )
       return
@@ -1455,7 +1572,10 @@ def handle_request_withdrawal(data):
         'withdrawal_response',
         {
             'success': True,
-            'msg': f'📤 የ {amount} ብር የዊዝድሮ ጥያቄዎ በተሳካ ሁኔታ ተልኳል! አድሚኑ ሲያረጋግጠው አካውንትዎ ይለቀቃል።',
+            'msg': (
+                f'📤 የ {amount} ብር የዊዝድሮ ጥያቄዎ በተሳካ ሁኔታ ተልኳል! አድሚኑ'
+                ' ሲያረጋግጠው አካውንትዎ ይለቀቃል።'
+            ),
         },
         room=request.sid,
     )
@@ -1715,12 +1835,7 @@ def get_winning_cells(matrix, current_drawn_balls):
     return [[i, 4 - i] for i in range(5)]
 
   # Four corners
-  if (
-      marked[0][0]
-      and marked[0][4]
-      and marked[4][0]
-      and marked[4][4]
-  ):
+  if marked[0][0] and marked[0][4] and marked[4][0] and marked[4][4]:
     return [[0, 0], [0, 4], [4, 0], [4, 4]]
 
   return []
@@ -2105,11 +2220,15 @@ def admin_transaction_action(tx_id):
   if action in ('approve', 'complete'):
     if tx.type == 'withdrawal':
       if tx.status == 'completed':
-        return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'})
+        return jsonify(
+            {'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'}
+        )
       if not user:
         return jsonify({'success': False, 'message': 'ተጠቃሚው አልተገኘም'})
       if float(user.balance) < float(tx.amount):
-        return jsonify({'success': False, 'message': 'ተጠቃሚው በቂ ባላንስ የለውም!'})
+        return jsonify(
+            {'success': False, 'message': 'ተጠቃሚው በቂ ባላንስ የለውም!'}
+        )
 
       user.balance = float(user.balance) - float(tx.amount)
       tx.status = 'completed'
@@ -2125,7 +2244,9 @@ def admin_transaction_action(tx_id):
 
     elif tx.type == 'deposit':
       if tx.status == 'completed':
-        return jsonify({'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'})
+        return jsonify(
+            {'success': False, 'message': 'ትራንዛክሽኑ አስቀድሞ ጸድቋል!'}
+        )
       tx.status = 'completed'
       if user:
         user.balance = float(user.balance) + float(tx.amount)
@@ -2155,7 +2276,9 @@ def admin_broadcast_api():
 
   if not message and not media_file:
     return (
-        jsonify({'success': False, 'message': 'እባክዎ የመልዕክት ጽሁፍ ወይም ፋይል ያስገቡ!'}),
+        jsonify(
+            {'success': False, 'message': 'እባክዎ የመልዕክት ጽሁፍ ወይም ፋይል ያስገቡ!'}
+        ),
         400,
     )
 
@@ -2178,7 +2301,9 @@ def admin_broadcast_api():
             file_data = media_file.read()
             media_file.seek(0)
 
-            filename = media_file.filename.lower() if media_file.filename else ''
+            filename = (
+                media_file.filename.lower() if media_file.filename else ''
+            )
 
             if filename.endswith(('.mp4', '.mov', '.avi', '.mkv', '.webm')):
               requests.post(
@@ -2228,13 +2353,19 @@ def admin_broadcast_api():
           print(f'Telegram broadcast error for user {chat_id}: {ex}')
 
     return (
-        jsonify({'success': True, 'message': 'ብሮድካስቱ በቴሌግራም እና በዌብሳይት በተሳካ ሁኔታ ተልኳል!'}),
+        jsonify({
+            'success': True,
+            'message': 'ብሮድካስቱ በቴሌግራም እና በዌብሳይት በተሳካ ሁኔታ ተልኳል!',
+        }),
         200,
     )
 
   except Exception as e:
     print('Broadcast Route Error:', e)
-    return jsonify({'success': False, 'message': 'የብሮድካስት ስህተት አጋጥሟል!'}), 500
+    return (
+        jsonify({'success': False, 'message': 'የብሮድካስት ስህተት አጋጥሟል!'}),
+        500,
+    )
 
 
 @app.route('/admin/logout', methods=['GET'])
@@ -2261,7 +2392,9 @@ def admin_login():
     else:
       error_msg = 'የተሳሳተ መግቢያ ስም ወይም የይለፍ ቃል!'
 
-  return render_template('admin_login.html', error=error_msg, error_msg=error_msg)
+  return render_template(
+      'admin_login.html', error=error_msg, error_msg=error_msg
+  )
 
 
 if __name__ == '__main__':
