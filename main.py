@@ -65,6 +65,7 @@ socketio = SocketIO(app, cors_allowed_origins='*', async_mode='gevent')
 
 # Bot, Admin & Payment Environment Config
 TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
+TELEGRAM_BOT_USERNAME = os.environ.get('TELEGRAM_BOT_USERNAME', 'ETHIOPIANBINGOPRO_bot')
 TELEGRAM_ADMIN_CHAT_ID = os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '')
 ADMIN_SECRET_PASSWORD = os.environ.get('ADMIN_PASSWORD', '')
 ADMIN_ALLOWED_USERS = {
@@ -89,6 +90,9 @@ PRIZE_SHARE = float(os.environ.get('PRIZE_SHARE', '0.90'))
 GAME_WAIT_SECONDS = int(os.environ.get('GAME_WAIT_SECONDS', '60'))
 DRAW_INTERVAL = float(os.environ.get('DRAW_INTERVAL', '5'))
 MIN_WITHDRAW_AMOUNT = float(os.environ.get('MIN_WITHDRAW_AMOUNT', '100.0'))
+AGENT_COMMISSION_RATE = float(os.environ.get('AGENT_COMMISSION_RATE', '0.01'))
+MAX_AGENTS_COUNT = int(os.environ.get('MAX_AGENTS_COUNT', '10'))
+MIN_AGENT_WITHDRAW_AMOUNT = float(os.environ.get('MIN_AGENT_WITHDRAW_AMOUNT', '100.0'))
 
 PROCESSED_TIDS = set()
 
@@ -198,6 +202,22 @@ class User(db.Model):
   is_active = db.Column(db.Boolean, default=True)
   is_suspended = db.Column(db.Boolean, default=False)
   kyc_verified = db.Column(db.Boolean, default=False)
+  # Agent / Affiliate fields
+  is_agent = db.Column(db.Boolean, default=False)
+  agent_code = db.Column(db.String(32), unique=True, nullable=True)
+  referred_by = db.Column(db.String(100), nullable=True)
+  agent_wallet_balance = db.Column(db.Float, default=0.00)
+
+
+class AgentCommission(db.Model):
+  __tablename__ = 'agent_commissions'
+  id = db.Column(db.Integer, primary_key=True)
+  agent_user_id = db.Column(db.String(100), nullable=False, index=True)
+  player_user_id = db.Column(db.String(100), nullable=False, index=True)
+  deposit_id = db.Column(db.Integer, unique=True, nullable=False)
+  deposit_amount = db.Column(db.Float, nullable=False)
+  commission_amount = db.Column(db.Float, nullable=False)
+  created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class AdminUser(db.Model):
@@ -287,6 +307,30 @@ with app.app_context():
     )
     db.session.execute(
         sa.text(
+            'ALTER TABLE users ADD COLUMN IF NOT EXISTS is_agent BOOLEAN'
+            ' DEFAULT FALSE;'
+        )
+    )
+    db.session.execute(
+        sa.text(
+            'ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_code VARCHAR(32)'
+            ' UNIQUE;'
+        )
+    )
+    db.session.execute(
+        sa.text(
+            'ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by'
+            ' VARCHAR(100);'
+        )
+    )
+    db.session.execute(
+        sa.text(
+            'ALTER TABLE users ADD COLUMN IF NOT EXISTS agent_wallet_balance'
+            ' DOUBLE PRECISION DEFAULT 0.0;'
+        )
+    )
+    db.session.execute(
+        sa.text(
             'ALTER TABLE transactions ADD COLUMN IF NOT EXISTS account'
             ' VARCHAR(100);'
         )
@@ -335,6 +379,113 @@ with app.app_context():
     print('Column migration notice:', e)
 
 start_background_loop()
+
+
+def generate_unique_agent_code():
+  while True:
+    code = f'AG{random.randint(100, 9999)}'
+    if not User.query.filter_by(agent_code=code).first():
+      return code
+
+
+def normalize_referral_code(raw_code):
+  if not raw_code:
+    return None
+  val = str(raw_code).strip().upper()
+  if val.startswith('REF_'):
+    val = val[4:].strip()
+  return val or None
+
+
+def resolve_referrer_agent(raw_code, player_user_id=None):
+  code = normalize_referral_code(raw_code)
+  if not code:
+    return None
+  agent = User.query.filter(
+      sa.or_(User.agent_code == code, User.user_id == raw_code),
+      User.is_agent.is_(True),
+      User.is_suspended.is_(False),
+  ).first()
+  if not agent:
+    return None
+  if player_user_id and str(agent.user_id) == str(player_user_id):
+    return None
+  return agent
+
+
+def award_agent_commission(deposit_id, player_user_id, deposit_amount):
+  """Auto-Deposit ሲጸድቅ ለተጋባዡ ኤጀንት 1% ኮሚሽን ይሰጣል። (Idempotent በ deposit_id)"""
+  try:
+    if not deposit_id or float(deposit_amount or 0) <= 0:
+      return None
+
+    existing = AgentCommission.query.filter_by(
+        deposit_id=int(deposit_id)
+    ).first()
+    if existing:
+      return existing
+
+    player = User.query.filter_by(user_id=str(player_user_id)).first()
+    if not player or not player.referred_by:
+      return None
+
+    agent = User.query.filter_by(
+        user_id=str(player.referred_by), is_agent=True
+    ).first()
+    if not agent or agent.is_suspended:
+      return None
+
+    # Self-referral መከላከያ
+    if (
+        player.phone
+        and agent.phone
+        and not str(player.phone).startswith('TG_')
+        and str(player.phone).strip() == str(agent.phone).strip()
+    ):
+      return None
+
+    commission = round(float(deposit_amount) * AGENT_COMMISSION_RATE, 2)
+    if commission <= 0:
+      return None
+
+    agent.agent_wallet_balance = round(
+        float(agent.agent_wallet_balance or 0.0) + commission, 2
+    )
+    comm_row = AgentCommission(
+        agent_user_id=agent.user_id,
+        player_user_id=player.user_id,
+        deposit_id=int(deposit_id),
+        deposit_amount=float(deposit_amount),
+        commission_amount=commission,
+    )
+    db.session.add(comm_row)
+    return comm_row
+  except Exception as e:
+    print('Award Agent Commission Error:', e)
+    return None
+
+
+def notify_agent_telegram(agent_user_id, player_user_id, deposit_amount, commission_amount):
+  if not TELEGRAM_BOT_TOKEN or not str(agent_user_id).isdigit():
+    return
+  try:
+    requests.post(
+        f'https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage',
+        json={
+            'chat_id': str(agent_user_id),
+            'text': (
+                '💰 *አዲስ የ1% ኮሚሽን (Auto-Deposit)!*\n'
+                f'ተጫዋችህ `{player_user_id}` *{float(deposit_amount):.2f} ብር*'
+                ' ዲፖዚት ስላደረገ'
+                f' *{float(commission_amount):.2f} ብር* ወደ Agent Wallet'
+                ' ገብቶልሃል።'
+            ),
+            'parse_mode': 'Markdown',
+        },
+        timeout=5,
+    )
+  except Exception as ex:
+    print('Agent TG notify error:', ex)
 
 
 def send_telegram_notification(message, reply_markup=None):
@@ -450,6 +601,7 @@ def handle_login_user(data):
             'user_id': user.user_id,
             'balance': user.balance,
             'full_name': user.full_name,
+            'is_agent': bool(user.is_agent),
         },
         room=request.sid,
     )
@@ -468,6 +620,7 @@ def handle_register_user(data):
   email = data.get('email')
   phone = data.get('phone')
   password = data.get('password')
+  referral_code = data.get('referral_code') or data.get('start_param')
   user_id = str(phone or email or username or f'user_{int(time.time())}')
 
   if not full_name or not password or (not email and not phone):
@@ -499,6 +652,9 @@ def handle_register_user(data):
       )
       return
 
+    agent = resolve_referrer_agent(referral_code, player_user_id=user_id)
+    referred_by_id = agent.user_id if agent else None
+
     user = User(
         user_id=user_id,
         full_name=full_name,
@@ -510,6 +666,7 @@ def handle_register_user(data):
         is_active=True,
         is_suspended=False,
         kyc_verified=False,
+        referred_by=referred_by_id,
     )
     db.session.add(user)
     db.session.commit()
@@ -528,6 +685,7 @@ def handle_register_user(data):
             'user_id': user.user_id,
             'balance': user.balance,
             'full_name': user.full_name,
+            'is_agent': bool(user.is_agent),
         },
         room=request.sid,
     )
@@ -546,6 +704,7 @@ def handle_register_user(data):
 def handle_telegram_auto_login(data):
   tg_user = data.get('telegram_user') or {}
   tg_id = str(tg_user.get('id') or '').strip()
+  start_param = data.get('start_param') or data.get('referral_code')
 
   if not tg_id:
     emit(
@@ -562,6 +721,7 @@ def handle_telegram_auto_login(data):
 
   try:
     user = User.query.filter_by(user_id=tg_id).first()
+    agent = resolve_referrer_agent(start_param, player_user_id=tg_id)
 
     if not user:
       existing_by_uname = User.query.filter_by(username=username).first()
@@ -571,6 +731,8 @@ def handle_telegram_auto_login(data):
         old_uid = existing_by_uname.user_id
         existing_by_uname.user_id = tg_id
         existing_by_uname.full_name = full_name
+        if not existing_by_uname.referred_by and agent:
+          existing_by_uname.referred_by = agent.user_id
         if old_uid and old_uid != tg_id:
           Deposit.query.filter_by(user_id=old_uid).update({'user_id': tg_id})
           Transaction.query.filter_by(user_id=old_uid).update(
@@ -591,6 +753,7 @@ def handle_telegram_auto_login(data):
             is_active=True,
             is_suspended=False,
             kyc_verified=False,
+            referred_by=agent.user_id if agent else None,
         )
         db.session.add(user)
     else:
@@ -598,6 +761,8 @@ def handle_telegram_auto_login(data):
         user.full_name = full_name
       if tg_user.get('username'):
         user.username = username
+      if not user.referred_by and agent:
+        user.referred_by = agent.user_id
 
     db.session.commit()
 
@@ -620,6 +785,7 @@ def handle_telegram_auto_login(data):
             'user_id': user.user_id,
             'balance': float(user.balance or 0.0),
             'full_name': user.full_name,
+            'is_agent': bool(user.is_agent),
         },
         room=request.sid,
     )
@@ -692,6 +858,8 @@ def handle_link_telegram_account(data):
         existing_user.balance = float(existing_user.balance or 0.0) + float(
             tg_temp_user.balance
         )
+      if not existing_user.referred_by and tg_temp_user.referred_by:
+        existing_user.referred_by = tg_temp_user.referred_by
 
       Deposit.query.filter_by(user_id=tg_temp_user.user_id).update(
           {'user_id': existing_user.user_id}
@@ -732,6 +900,7 @@ def handle_link_telegram_account(data):
             'user_id': existing_user.user_id,
             'balance': float(existing_user.balance or 0.0),
             'full_name': existing_user.full_name,
+            'is_agent': bool(existing_user.is_agent),
         },
         room=request.sid,
     )
@@ -751,6 +920,7 @@ def handle_telegram_auto_register(data):
   tg_user = data.get('telegram_user', {})
   tg_id = str(tg_user.get('id', '')).strip()
   identifier = str(data.get('identifier') or '').strip()
+  referral_code = data.get('referral_code') or data.get('start_param')
   first_name = str(tg_user.get('first_name') or '').strip()
   last_name = str(tg_user.get('last_name') or '').strip()
   username = str(tg_user.get('username') or f'tg_user_{tg_id}').strip()
@@ -776,6 +946,7 @@ def handle_telegram_auto_register(data):
       )
       return
 
+  agent = resolve_referrer_agent(referral_code, player_user_id=tg_id)
   user = User.query.filter_by(user_id=tg_id).first()
 
   if not user:
@@ -790,6 +961,7 @@ def handle_telegram_auto_register(data):
         is_active=True,
         is_suspended=False,
         kyc_verified=False,
+        referred_by=agent.user_id if agent else None,
     )
     db.session.add(user)
   else:
@@ -800,6 +972,8 @@ def handle_telegram_auto_register(data):
         user.phone = identifier
     if full_name:
       user.full_name = full_name
+    if not user.referred_by and agent:
+      user.referred_by = agent.user_id
 
   db.session.commit()
 
@@ -822,6 +996,7 @@ def handle_telegram_auto_register(data):
           'user_id': user.user_id,
           'balance': float(user.balance or 0.0),
           'full_name': user.full_name,
+          'is_agent': bool(user.is_agent),
       },
       room=request.sid,
   )
@@ -1186,6 +1361,8 @@ def handle_get_registered_users(data):
           'full_name': u.full_name,
           'email': u.email,
           'balance': u.balance,
+          'is_agent': bool(u.is_agent),
+          'agent_code': u.agent_code,
       }
       for u in User.query.all()
   ]
@@ -1453,6 +1630,7 @@ def handle_request_deposit(data):
         status='Approved',
     )
     db.session.add(deposit)
+    db.session.flush()  # deposit.id እንዲፈጠር (ለ AgentCommission.deposit_id)
 
     tx_record = Transaction(
         user_id=user_id,
@@ -1462,7 +1640,15 @@ def handle_request_deposit(data):
         status='completed',
     )
     db.session.add(tx_record)
+
+    # ✅ SMS Forwarder Auto-Deposit ሲጸድቅ ለኤጀንቱ 1% ኮሚሽን መስጠት
+    comm = award_agent_commission(deposit.id, user_id, actual_amount)
     db.session.commit()
+
+    if comm:
+      notify_agent_telegram(
+          comm.agent_user_id, user_id, actual_amount, comm.commission_amount
+      )
 
     send_telegram_notification(
         f'✅ *አውቶማቲክ ዲፖዚት ጸደቀ*\n- ተጠቃሚ: `{user_id}`\n- መጠን:'
@@ -2048,6 +2234,122 @@ def check_bingo_win(board, current_drawn_balls):
   return False
 
 
+# --- Agent Dashboard & Withdrawal APIs ---
+@app.route('/api/agent/dashboard', methods=['GET'])
+def api_agent_dashboard():
+  user_id = str(request.args.get('user_id') or '').strip()
+  if not user_id:
+    return jsonify({'success': False, 'message': 'user_id ያስፈልጋል'}), 400
+
+  user = User.query.filter_by(user_id=user_id).first()
+  if not user or not user.is_agent:
+    return (
+        jsonify({'success': False, 'is_agent': False, 'message': 'ኤጀንት አይደሉም'}),
+        200,
+    )
+
+  referred_count = User.query.filter_by(referred_by=user.user_id).count()
+  comms = (
+      AgentCommission.query.filter_by(agent_user_id=user.user_id)
+      .order_by(AgentCommission.id.desc())
+      .limit(30)
+      .all()
+  )
+  total_comm = (
+      db.session.query(func.sum(AgentCommission.commission_amount))
+      .filter_by(agent_user_id=user.user_id)
+      .scalar()
+      or 0.0
+  )
+
+  return jsonify({
+      'success': True,
+      'is_agent': True,
+      'agent_code': user.agent_code,
+      'referral_link': f'https://t.me/{TELEGRAM_BOT_USERNAME}?start=ref_{user.agent_code}',
+      'wallet_balance': float(user.agent_wallet_balance or 0.0),
+      'total_commission_earned': float(total_comm),
+      'referred_players': referred_count,
+      'min_withdraw': MIN_AGENT_WITHDRAW_AMOUNT,
+      'recent_commissions': [
+          {
+              'player_user_id': c.player_user_id,
+              'deposit_amount': float(c.deposit_amount),
+              'commission_amount': float(c.commission_amount),
+              'date': (
+                  c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else ''
+              ),
+          }
+          for c in comms
+      ],
+  })
+
+
+@app.route('/api/agent/withdraw', methods=['POST'])
+def api_agent_withdraw():
+  data = request.get_json() or {}
+  user_id = str(data.get('user_id') or '').strip()
+  account = str(data.get('account') or '').strip()
+  method = str(data.get('method') or 'Telebirr').strip()
+  try:
+    amount = float(data.get('amount', 0))
+  except Exception:
+    amount = 0.0
+
+  if not user_id or not account:
+    return jsonify({'success': False, 'message': 'አካውንት/ስልክ ቁጥር ያስገቡ!'}), 400
+  if amount < MIN_AGENT_WITHDRAW_AMOUNT:
+    return (
+        jsonify({
+            'success': False,
+            'message': (
+                f'ዝቅተኛው የኤጀንት ኮሚሽን ማውጣት {MIN_AGENT_WITHDRAW_AMOUNT:g} ብር ነው!'
+            ),
+        }),
+        400,
+    )
+
+  user = User.query.filter_by(user_id=user_id, is_agent=True).first()
+  if not user:
+    return jsonify({'success': False, 'message': 'ኤጀንት አልተገኘም!'}), 404
+
+  wallet = float(user.agent_wallet_balance or 0.0)
+  if wallet < amount:
+    return (
+        jsonify({
+            'success': False,
+            'message': f'በቂ የኮሚሽን ባላንስ የለዎትም! (ያሎት: {wallet:.2f} ETB)',
+        }),
+        400,
+    )
+
+  user.agent_wallet_balance = round(wallet - amount, 2)
+  tx = Transaction(
+      user_id=user.user_id,
+      type='agent_withdrawal',
+      amount=amount,
+      account=account,
+      method=method,
+      status='pending',
+  )
+  db.session.add(tx)
+  db.session.commit()
+
+  send_telegram_notification(
+      f'💼 *አዲስ የኤጀንት ኮሚሽን Withdrawal ጥያቄ*\n'
+      f'- TX ID: `{tx.id}`\n'
+      f'- ኤጀንት: `{user.user_id}` (`{user.agent_code}`)\n'
+      f'- መጠን: *{amount:.2f} ብር*\n'
+      f'- ዘዴ/አካውንት: {method} - `{account}`'
+  )
+
+  return jsonify({
+      'success': True,
+      'message': f'የ {amount:.2f} ብር የኮሚሽን ማውጣት ጥያቄ ተልኳል!',
+      'wallet_balance': float(user.agent_wallet_balance),
+  })
+
+
 @app.route('/')
 def index():
   return render_template(
@@ -2129,6 +2431,126 @@ def admin_dashboard():
       tickets=tickets,
       users=users,
   )
+
+
+@app.route('/admin/agents', methods=['GET'])
+def admin_agents():
+  if not session.get('is_admin') and not session.get('admin_logged'):
+    return redirect(url_for('admin_login'))
+
+  agents = User.query.filter_by(is_agent=True).order_by(User.id.desc()).all()
+  agent_rows = []
+  for ag in agents:
+    players_count = User.query.filter_by(referred_by=ag.user_id).count()
+    total_comm = (
+        db.session.query(func.sum(AgentCommission.commission_amount))
+        .filter_by(agent_user_id=ag.user_id)
+        .scalar()
+        or 0.0
+    )
+    total_vol = (
+        db.session.query(func.sum(AgentCommission.deposit_amount))
+        .filter_by(agent_user_id=ag.user_id)
+        .scalar()
+        or 0.0
+    )
+    agent_rows.append({
+        'user': ag,
+        'players_count': players_count,
+        'total_vol': float(total_vol),
+        'total_comm': float(total_comm),
+    })
+
+  pending_agent_withdrawals = (
+      Transaction.query.filter_by(type='agent_withdrawal', status='pending')
+      .order_by(Transaction.id.desc())
+      .all()
+  )
+
+  return render_template(
+      'admin_agents.html',
+      agents=agent_rows,
+      pending_agent_withdrawals=pending_agent_withdrawals,
+      bot_username=TELEGRAM_BOT_USERNAME,
+      max_agents=MAX_AGENTS_COUNT,
+  )
+
+
+@app.route('/admin/agents/toggle', methods=['POST'])
+def admin_toggle_agent():
+  if not session.get('is_admin') and not session.get('admin_logged'):
+    return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+  data = request.get_json() or {}
+  user_key = str(data.get('user_id') or '').strip()
+  make_agent = bool(data.get('is_agent', True))
+
+  user = User.query.filter_by(user_id=user_key).first()
+  if not user and user_key.isdigit():
+    user = User.query.get(int(user_key))
+  if not user:
+    return jsonify({'success': False, 'message': 'ተጠቃሚው አልተገኘም'}), 404
+
+  if make_agent:
+    current_agents = User.query.filter_by(is_agent=True).count()
+    if not user.is_agent and current_agents >= MAX_AGENTS_COUNT:
+      return (
+          jsonify({
+              'success': False,
+              'message': (
+                  f'{MAX_AGENTS_COUNT} ኤጀንቶች ሞልተዋል! መጀመሪያ አንዱን ያስወግዱ።'
+              ),
+          }),
+          400,
+      )
+    user.is_agent = True
+    if not user.agent_code:
+      user.agent_code = generate_unique_agent_code()
+  else:
+    user.is_agent = False
+
+  db.session.commit()
+  return jsonify({
+      'success': True,
+      'is_agent': user.is_agent,
+      'agent_code': user.agent_code,
+      'message': 'የኤጀንት ሁኔታ ተዘምኗል!',
+  })
+
+
+@app.route('/admin/agent-withdrawal/<int:tx_id>/action', methods=['POST'])
+def admin_agent_withdrawal_action(tx_id):
+  if not session.get('is_admin') and not session.get('admin_logged'):
+    return jsonify({'success': False, 'message': 'Unauthorized'}), 403
+
+  data = request.get_json() or {}
+  action = data.get('action')
+
+  tx = Transaction.query.filter_by(id=tx_id, type='agent_withdrawal').first()
+  if not tx:
+    return jsonify({'success': False, 'message': 'ጥያቄው አልተገኘም'}), 404
+  if tx.status != 'pending':
+    return jsonify({'success': False, 'message': 'ጥያቄው አስቀድሞ ተስተናግዷል!'}), 400
+
+  user = User.query.filter_by(user_id=tx.user_id).first()
+
+  if action == 'approve':
+    tx.status = 'completed'
+    db.session.commit()
+    return jsonify({'success': True, 'message': 'የኤጀንት ኮሚሽን ክፍያ ጸድቋል!'})
+  elif action == 'reject':
+    tx.status = 'rejected'
+    if user:
+      user.agent_wallet_balance = round(
+          float(user.agent_wallet_balance or 0.0) + float(tx.amount), 2
+      )
+    db.session.commit()
+    return jsonify({
+        'success': True,
+        'message': 'ጥያቄው ተሰርዟል እና ባላንሱ ወደ Agent Wallet ተመልሷል!',
+    })
+
+  return jsonify({'success': False, 'message': 'ልክ ያልሆነ እርምጃ'}), 400
 
 
 @app.route('/admin/users', methods=['GET'])
