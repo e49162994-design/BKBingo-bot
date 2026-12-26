@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BKBINGO Agents Management (1%)</title>
+<style>
+:root{
+  --bg:#07122d; --panel:#0d1b3d; --panel2:#101f46; --line:#263b70;
+  --text:#f4f7ff; --muted:#aab7d4; --blue:#3157ff; --cyan:#16bde8;
+  --green:#20d49b; --yellow:#f5ad23; --purple:#9b45ff; --pink:#d82ac4; --red:#ef5367;
+}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 45% -10%,#243a85 0,#0a1636 35%,#06112b 75%);color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif;min-height:100vh}
+button,input,textarea,select{font:inherit}
+.app{display:flex;min-height:100vh}
+.sidebar{width:245px;flex:0 0 245px;background:rgba(4,15,39,.94);border-right:1px solid #243766;padding:18px 14px;position:fixed;top:0;bottom:0;left:0;overflow:auto;z-index:20}
+.brand{height:62px;display:flex;align-items:center;gap:12px;padding:0 7px 14px;border-bottom:1px solid #1d315e;margin-bottom:14px}
+.logo{width:43px;height:43px;border-radius:12px;background:linear-gradient(135deg,#1cc4ff,#7d38ff);display:grid;place-items:center;font-size:24px;box-shadow:0 8px 25px #3d3cff55}
+.brand h1{font-size:26px;margin:0;font-weight:900;letter-spacing:-1px}.brand h1 span{color:#ffd23b}
+.brand small{display:block;color:#c7d0e8;font-size:10px;margin-top:2px;letter-spacing:.5px}
+.nav{margin-top:10px}
+.nav-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 9px;border-radius:9px;color:#eef2ff;font-weight:700;font-size:13px;cursor:pointer;text-decoration:none;margin-bottom:6px}
+.nav-item:hover,.nav-item.active{background:linear-gradient(90deg,#3430ff,#5034ee);box-shadow:0 8px 20px #302eff35}
+.nav-left{display:flex;align-items:center;gap:12px}.nav-icon{width:27px;height:27px;border-radius:8px;display:grid;place-items:center;background:#222e59;font-size:14px}
+.active .nav-icon{background:rgba(255,255,255,.17)}
+.main{margin-left:245px;width:calc(100% - 245px);min-width:0}
+.topbar{height:77px;border-bottom:1px solid #253867;display:flex;align-items:center;justify-content:space-between;padding:0 25px;background:rgba(6,17,43,.82);backdrop-filter:blur(10px);position:sticky;top:0;z-index:10}
+.top-title{font-size:17px;font-weight:800}.top-title small{display:block;font-size:11px;color:#aebbd6;font-weight:500;margin-top:4px}
+.search{width:300px;height:37px;border:1px solid #38528d;border-radius:22px;background:#0a1738;color:white;padding:0 16px;outline:none;font-size:11px}.search::placeholder{color:#8f9dbc}
+.content{padding:18px 17px 32px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}
+.stat{min-height:106px;border-radius:9px;padding:16px;border:1px solid #ffffff16;box-shadow:0 10px 25px #0002}
+.stat.blue{background:linear-gradient(135deg,#284fe2,#3159e9)}.stat.green{background:linear-gradient(135deg,#13a98a,#19a990)}.stat.gold{background:linear-gradient(135deg,#d8900d,#eaa421)}.stat.purple{background:linear-gradient(135deg,#7130c5,#8044dc)}
+.stat label{font-size:11px;font-weight:600;display:block;opacity:.92}.stat h3{font-size:21px;margin:8px 0 0}
+.card{background:linear-gradient(180deg,#0e1d42,#0b1837);border:1px solid #2a4274;border-radius:9px;box-shadow:0 12px 28px #0002;overflow:hidden;padding:16px;margin-top:16px}
+.card-title{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 0 12px;font-size:14px;font-weight:800;border-bottom:1px solid #1e325d;margin-bottom:12px}
+.form-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.input{flex:1;min-width:220px;height:40px;background:#07122d;border:1px solid #38528d;border-radius:8px;padding:0 12px;color:#fff;font-size:12px;outline:none}
+.table{width:100%;border-collapse:collapse;font-size:11px}
+.table th{color:#8998b6;font-weight:700;text-align:left;padding:9px 10px;border-bottom:1px solid #243961}
+.table td{padding:10px;border-bottom:1px solid #1b2d53;color:#dce4f5;vertical-align:middle}
+.btn-sm{padding:6px 10px;font-size:11px;border-radius:6px;cursor:pointer;border:none;font-weight:700}
+.btn-primary{background:#3157ff;color:#fff}
+.btn-cyan{background:#16bde8;color:#07122d}
+.btn-success{background:#20d49b;color:#07122d}
+.btn-danger{background:#ef5367;color:#fff}
+.badge{padding:3px 7px;border-radius:5px;font-size:10px;font-weight:800;display:inline-block}
+.bg-purple{background:#9b45ff;color:#fff}
+.bg-warning{background:#f5ad23;color:#07122d}
+.link-box{display:inline-flex;align-items:center;gap:6px;background:#07122d;border:1px solid #283f73;padding:4px 8px;border-radius:6px;font-size:10px;color:#9ec5ff;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast{position:fixed;bottom:20px;right:20px;background:#0e1d42;border:1px solid #20d49b;color:#fff;padding:10px 14px;border-radius:8px;font-size:12px;display:none;z-index:200;box-shadow:0 10px 25px rgba(0,0,0,.45)}
+@media(max-width:900px){
+  .sidebar{transform:translateX(-100%)}.main{margin-left:0;width:100%}.grid{grid-template-columns:1fr 1fr}
+}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+  <div class="brand"><div class="logo">🎯</div><div><h1>BK<span>BINGO</span></h1><small>Admin Panel</small></div></div>
+  <nav class="nav">
+    <a href="/admin" class="nav-item"><div class="nav-left"><span class="nav-icon">⌂</span>Dashboard</div></a>
+    <a href="/admin/users" class="nav-item"><div class="nav-left"><span class="nav-icon">👥</span>Users Management</div></a>
+    <a href="/admin/agents" class="nav-item active"><div class="nav-left"><span class="nav-icon">🤝</span>Agents (1%)</div></a>
+    <a href="/admin/support" class="nav-item"><div class="nav-left"><span class="nav-icon">🎧</span>Support Tickets</div></a>
+    <div style="margin-top: 35px; border-top: 1px solid #1d315e; padding-top: 15px;">
+      <a href="/admin/logout" class="nav-item" style="background: rgba(239, 83, 103, 0.2); color: #ef5367; border: 1px solid rgba(239, 83, 103, 0.4);">
+        <div class="nav-left"><span class="nav-icon" style="background: #ef5367; color: #fff;">🚪</span>Sign Out (ውጣ)</div>
+      </a>
+    </div>
+  </nav>
+</aside>
+
+<main class="main">
+  <header class="topbar">
+    <div class="top-title">Agents &amp; 1% Auto-Deposit Commission<small>Slots used: {{ agents|length }} / {{ max_agents|default(10) }}</small></div>
+    <input class="search" id="agent-search" placeholder="Search agent code, user_id, name..." oninput="filterAgents()">
+  </header>
+
+  <section class="content">
+    {% set ns = namespace(players=0, vol=0.0, comm=0.0, wallet=0.0) %}
+    {% for r in agents %}
+      {% set ns.players = ns.players + (r.players_count or 0) %}
+      {% set ns.vol = ns.vol + (r.total_vol or 0.0) %}
+      {% set ns.comm = ns.comm + (r.total_comm or 0.0) %}
+      {% set ns.wallet = ns.wallet + (r.user.agent_wallet_balance or 0.0) %}
+    {% endfor %}
+
+    <div class="grid">
+      <div class="stat blue">
+        <label>Active Agents</label>
+        <h3>{{ agents|length }} / {{ max_agents|default(10) }}</h3>
+      </div>
+      <div class="stat green">
+        <label>Referred Players</label>
+        <h3>{{ ns.players }}</h3>
+      </div>
+      <div class="stat gold">
+        <label>Total Referred Deposits</label>
+        <h3>{{ "%.2f"|format(ns.vol) }} ETB</h3>
+      </div>
+      <div class="stat purple">
+        <label>1% Earned / Pending Wallet</label>
+        <h3>{{ "%.2f"|format(ns.comm) }} / {{ "%.2f"|format(ns.wallet) }} ETB</h3>
+      </div>
+    </div>
+
+    <!-- Make Agent Form -->
+    <div class="card">
+      <div class="card-title">
+        <span>➕ ተጠቃሚን Agent ማድረግ (Make Agent)</span>
+        <span class="badge bg-purple">Max {{ max_agents|default(10) }} Agents</span>
+      </div>
+      <form class="form-row" onsubmit="makeAgent(event)">
+        <input type="text" id="agent-user-input" class="input" placeholder="የተጠቃሚ user_id (ለምሳሌ: 0911... ወይም Telegram ID) ወይም DB id ያስገቡ" required>
+        <button type="submit" class="btn-sm btn-success" style="height:40px;padding:0 18px;">Make Agent</button>
+      </form>
+    </div>
+
+    <!-- Agents List Table -->
+    <div class="card">
+      <div class="card-title">
+        <span>🤝 የኤጀንቶች ዝርዝር (Agents Performance)</span>
+        <span style="font-size:11px;color:#aab7d4;">Auto-Deposit ሲጸድቅ 1% ወደ Agent Wallet ይገባል</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="table" id="agents-table">
+          <thead>
+            <tr>
+              <th>Agent</th>
+              <th>Code</th>
+              <th>Referral Link</th>
+              <th>Players</th>
+              <th>Total Deposit</th>
+              <th>1% Commission</th>
+              <th>Wallet Balance</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if agents %}
+              {% for r in agents %}
+                {% set u = r.user %}
+                {% set ref_link = "https://t.me/" ~ (bot_username or "ETHIOPIANBINGOPRO_bot") ~ "?start=ref_" ~ (u.agent_code or "") %}
+                <tr>
+                  <td>
+                    <strong>{{ u.full_name or u.username or u.user_id }}</strong><br>
+                    <span style="color:#8998b6;font-size:10px;">ID: {{ u.user_id }}</span>
+                  </td>
+                  <td><span class="badge bg-purple">{{ u.agent_code or '—' }}</span></td>
+                  <td>
+                    <span class="link-box" title="{{ ref_link }}">{{ ref_link }}</span>
+                    <button class="btn-sm btn-cyan" onclick="copyText('{{ ref_link }}')">Copy</button>
+                  </td>
+                  <td><strong>{{ r.players_count }}</strong></td>
+                  <td>{{ "%.2f"|format(r.total_vol) }} ETB</td>
+                  <td style="color:#20d49b;font-weight:700;">{{ "%.2f"|format(r.total_comm) }} ETB</td>
+                  <td style="color:#f5ad23;font-weight:700;">{{ "%.2f"|format(u.agent_wallet_balance or 0.0) }} ETB</td>
+                  <td>
+                    <button class="btn-sm btn-danger" onclick="toggleAgent('{{ u.user_id }}', false)">Remove</button>
+                  </td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="8" style="text-align:center;color:#aab7d4;padding:22px;">እስካሁን የተመዘገበ ኤጀንት የለም።</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Pending Agent Commission Withdrawals -->
+    <div class="card">
+      <div class="card-title">
+        <span>💸 የሚጠብቁ የኤጀንት ኮሚሽን Withdrawal ጥያቄዎች</span>
+        <span class="badge bg-warning">{{ pending_agent_withdrawals|length }} Pending</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>TX ID</th>
+              <th>Agent User ID</th>
+              <th>Amount</th>
+              <th>Method</th>
+              <th>Account</th>
+              <th>Date</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if pending_agent_withdrawals %}
+              {% for tx in pending_agent_withdrawals %}
+                <tr>
+                  <td>#{{ tx.id }}</td>
+                  <td>{{ tx.user_id }}</td>
+                  <td style="color:#20d49b;font-weight:700;">{{ "%.2f"|format(tx.amount) }} ETB</td>
+                  <td>{{ tx.method or 'Telebirr' }}</td>
+                  <td>{{ tx.account or 'N/A' }}</td>
+                  <td>{{ tx.created_at.strftime('%Y-%m-%d %H:%M') if tx.created_at else '—' }}</td>
+                  <td>
+                    <button class="btn-sm btn-success" onclick="agentWithdrawAction({{ tx.id }}, 'approve')">Approve</button>
+                    <button class="btn-sm btn-danger" onclick="agentWithdrawAction({{ tx.id }}, 'reject')">Reject</button>
+                  </td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="7" style="text-align:center;color:#aab7d4;padding:20px;">ምንም የሚጠብቅ የኤጀንት withdrawal የለም።</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2600);
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => showToast('ሊንኩ ተቀድቷል!'));
+  } else {
+    const inp = document.createElement('input');
+    inp.value = text;
+    document.body.appendChild(inp);
+    inp.select();
+    document.execCommand('copy');
+    document.body.removeChild(inp);
+    showToast('ሊንኩ ተቀድቷል!');
+  }
+}
+
+function filterAgents() {
+  const q = document.getElementById('agent-search').value.toLowerCase().trim();
+  document.querySelectorAll('#agents-table tbody tr').forEach(tr => {
+    tr.style.display = tr.innerText.toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+
+function makeAgent(e) {
+  e.preventDefault();
+  const val = document.getElementById('agent-user-input').value.trim();
+  if (!val) return;
+  toggleAgent(val, true);
+}
+
+function toggleAgent(userId, makeAg) {
+  if (!makeAg && !confirm(`ኤጀንት ${userId}ን ማስወገድ እርግጠኛ ነዎት?`)) return;
+  fetch('/admin/agents/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId, is_agent: makeAg })
+  })
+  .then(r => r.json())
+  .then(d => {
+    alert(d.message || (d.success ? 'ተሳክቷል!' : 'አልተሳካም'));
+    if (d.success) location.reload();
+  })
+  .catch(() => alert('የኔትወርክ ስህተት አጋጥሟል!'));
+}
+
+function agentWithdrawAction(txId, action) {
+  if (!confirm(`ይህንን የኤጀንት ኮሚሽን ጥያቄ (${action}) ማድረግ ይፈልጋሉ?`)) return;
+  fetch(`/admin/agent-withdrawal/${txId}/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: action })
+  })
+  .then(r => r.json())
+  .then(d => {
+    alert(d.message || (d.success ? 'ተሳክቷል!' : 'አልተሳካም'));
+    if (d.success) location.reload();
+  })
+  .catch(() => alert('የኔትወርክ ስህተት አጋጥሟል!'));
+}
+</script>
+</body>
+</html>
