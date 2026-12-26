@@ -401,8 +401,13 @@ def resolve_referrer_agent(raw_code, player_user_id=None):
   code = normalize_referral_code(raw_code)
   if not code:
     return None
+  raw_str = str(raw_code).strip()
   agent = User.query.filter(
-      sa.or_(User.agent_code == code, User.user_id == raw_code),
+      sa.or_(
+          func.upper(User.agent_code) == code,
+          User.user_id == raw_str,
+          User.user_id == code,
+      ),
       User.is_agent.is_(True),
       User.is_suspended.is_(False),
   ).first()
@@ -413,8 +418,25 @@ def resolve_referrer_agent(raw_code, player_user_id=None):
   return agent
 
 
+def find_agent_for_player(player):
+  """በ referred_by (agent_code ወይም user_id) መሠረት ኤጀንቱን ይመልሳል።"""
+  if not player or not player.referred_by:
+    return None
+  ref_val = str(player.referred_by).strip()
+  ref_upper = normalize_referral_code(ref_val) or ref_val.upper()
+  agent = User.query.filter(
+      sa.or_(
+          User.user_id == ref_val,
+          func.upper(User.agent_code) == ref_upper,
+      ),
+      User.is_agent.is_(True),
+      User.is_suspended.is_(False),
+  ).first()
+  return agent
+
+
 def award_agent_commission(deposit_id, player_user_id, deposit_amount):
-  """Auto-Deposit ሲጸድቅ ለተጋባዡ ኤጀንት 1% ኮሚሽን ይሰጣል። (Idempotent በ deposit_id)"""
+  """Deposit ሲጸድቅ ለተጋባዡ ኤጀንት 1% ኮሚሽን ይሰጣል። (Idempotent በ deposit_id)"""
   try:
     if not deposit_id or float(deposit_amount or 0) <= 0:
       return None
@@ -429,10 +451,11 @@ def award_agent_commission(deposit_id, player_user_id, deposit_amount):
     if not player or not player.referred_by:
       return None
 
-    agent = User.query.filter_by(
-        user_id=str(player.referred_by), is_agent=True
-    ).first()
+    agent = find_agent_for_player(player)
     if not agent or agent.is_suspended:
+      return None
+
+    if str(agent.user_id) == str(player.user_id):
       return None
 
     # Self-referral መከላከያ
@@ -463,6 +486,48 @@ def award_agent_commission(deposit_id, player_user_id, deposit_amount):
   except Exception as e:
     print('Award Agent Commission Error:', e)
     return None
+
+
+def register_telegram_start_referral(tg_id, raw_start_param, full_name=None, username=None):
+  """Telegram Bot /start <payload> ሲመጣ ተጠቃሚውን ይመዘግባል ወይም referred_by ያዘምናል።"""
+  tg_id = str(tg_id or '').strip()
+  if not tg_id:
+    return None
+
+  agent = resolve_referrer_agent(raw_start_param, player_user_id=tg_id)
+  user = User.query.filter_by(user_id=tg_id).first()
+
+  if not user:
+    uname = (username or f'tg_user_{tg_id}').strip()
+    fname = (full_name or uname).strip()
+    user = User(
+        user_id=tg_id,
+        full_name=fname,
+        username=uname,
+        phone=f'TG_{tg_id}',
+        password=f'tg_pass_{tg_id}',
+        balance=0.00,
+        is_active=True,
+        is_suspended=False,
+        kyc_verified=False,
+        referred_by=agent.user_id if agent else None,
+    )
+    db.session.add(user)
+  else:
+    if full_name:
+      user.full_name = full_name
+    if username:
+      user.username = username
+    # ገና ዲፖዚት ያላደረገ እና referred_by ባዶ ከሆነ ብቻ ያያይዝ
+    has_approved_deposit = (
+        Deposit.query.filter_by(user_id=tg_id, status='Approved').first()
+        is not None
+    )
+    if not user.referred_by and agent and not has_approved_deposit:
+      user.referred_by = agent.user_id
+
+  db.session.commit()
+  return user
 
 
 def notify_agent_telegram(agent_user_id, player_user_id, deposit_amount, commission_amount):
@@ -503,6 +568,66 @@ def send_telegram_notification(message, reply_markup=None):
     requests.post(url, json=payload, timeout=5)
   except Exception as e:
     print('Telegram Notification Error:', e)
+
+
+@app.route('/api/telegram/webhook', methods=['POST'])
+def telegram_bot_webhook():
+  """Bot /start ref_AG155 ሲቀበል ሪፈራሉን በ DB ያስቀምጣል እና Mini App ሊንክ ይልካል።"""
+  if not TELEGRAM_BOT_TOKEN:
+    return jsonify({'ok': False}), 200
+  update = request.get_json(silent=True) or {}
+  msg = update.get('message') or {}
+  text = (msg.get('text') or '').strip()
+  from_user = msg.get('from') or {}
+  chat_id = (msg.get('chat') or {}).get('id')
+
+  if not chat_id or not from_user.get('id'):
+    return jsonify({'ok': True}), 200
+
+  if text.startswith('/start'):
+    parts = text.split(maxsplit=1)
+    payload = parts[1].strip() if len(parts) > 1 else ''
+    tg_id = str(from_user.get('id'))
+    first = (from_user.get('first_name') or '').strip()
+    last = (from_user.get('last_name') or '').strip()
+    full_name = f'{first} {last}'.strip() or from_user.get('username') or tg_id
+    username = from_user.get('username')
+
+    register_telegram_start_referral(tg_id, payload, full_name, username)
+
+    clean_ref = normalize_referral_code(payload)
+    webapp_url = (
+        f'https://wollo.com.et/?ref={clean_ref}'
+        if clean_ref
+        else 'https://wollo.com.et/'
+    )
+    try:
+      requests.post(
+          f'https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage',
+          json={
+              'chat_id': chat_id,
+              'text': (
+                  f'🎯 *እንኳን ወደ BKBINGO PRO በደህና መጡ {full_name}!*\n'
+                  + (
+                      f'✅ የኤጀንት ሪፈራል ኮድ `{clean_ref}` ተመዝግቧል።\n'
+                      if clean_ref
+                      else ''
+                  )
+                  + 'ለመጫወት ከታች ያለውን ቁልፍ ይጫኑ።'
+              ),
+              'parse_mode': 'Markdown',
+              'reply_markup': {
+                  'inline_keyboard': [[
+                      {'text': '🎲 Play Mini App', 'web_app': {'url': webapp_url}}
+                  ]]
+              },
+          },
+          timeout=5,
+      )
+    except Exception as ex:
+      print('TG webhook reply error:', ex)
+
+  return jsonify({'ok': True}), 200
 
 
 @socketio.on('connect')
@@ -761,7 +886,11 @@ def handle_telegram_auto_login(data):
         user.full_name = full_name
       if tg_user.get('username'):
         user.username = username
-      if not user.referred_by and agent:
+      has_approved_deposit = (
+          Deposit.query.filter_by(user_id=tg_id, status='Approved').first()
+          is not None
+      )
+      if not user.referred_by and agent and not has_approved_deposit:
         user.referred_by = agent.user_id
 
     db.session.commit()
@@ -972,7 +1101,11 @@ def handle_telegram_auto_register(data):
         user.phone = identifier
     if full_name:
       user.full_name = full_name
-    if not user.referred_by and agent:
+    has_approved_deposit = (
+        Deposit.query.filter_by(user_id=tg_id, status='Approved').first()
+        is not None
+    )
+    if not user.referred_by and agent and not has_approved_deposit:
       user.referred_by = agent.user_id
 
   db.session.commit()
@@ -2676,6 +2809,13 @@ def admin_transaction_action(tx_id):
             'balance_update',
             {'user_id': user.user_id, 'balance': float(user.balance)},
         )
+      comm = award_agent_commission(tx.id, tx.user_id, tx.amount)
+      db.session.commit()
+      if comm:
+        notify_agent_telegram(
+            comm.agent_user_id, tx.user_id, tx.amount, comm.commission_amount
+        )
+      return jsonify({'success': True, 'message': 'ትራንዛክሽኑ ጸድቋል!'})
 
     db.session.commit()
     return jsonify({'success': True, 'message': 'ትራንዛክሽኑ ጸድቋል!'})
