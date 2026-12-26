@@ -51,11 +51,13 @@ button,input,textarea,select{font:inherit}
 .btn-primary{background:#3157ff;color:#fff;}
 .btn-success{background:#20d49b;color:#000;}
 .btn-danger{background:#ef5367;color:#fff;}
+.btn-gold{background:#f5ad23;color:#07122d;}
 .badge{padding:3px 6px;border-radius:4px;font-size:9px;font-weight:bold;}
 .bg-danger{background:#ef5367;color:#fff;}
 .bg-success{background:#20d49b;color:#000;}
 .bg-warning{background:#f5ad23;color:#000;}
 .bg-info{background:#16bde8;color:#000;}
+.bg-purple{background:#9b45ff;color:#fff;}
 .footer{border-top:1px solid #233863;padding:12px 17px;color:#9aa9c6;font-size:9px;display:flex;justify-content:space-between}
 @media(max-width:800px){
  .sidebar{transform:translateX(-100%);transition:.25s}.sidebar.open{transform:translateX(0)}.main{margin-left:0;width:100%}.tables{grid-template-columns:1fr}
@@ -69,13 +71,14 @@ button,input,textarea,select{font:inherit}
   <nav class="nav">
     <a href="/admin" class="nav-item active"><div class="nav-left"><span class="nav-icon">⌂</span>Dashboard</div></a>
     <a href="/admin/users" class="nav-item"><div class="nav-left"><span class="nav-icon">👥</span>Users Management</div></a>
+    <a href="/admin/agents" class="nav-item"><div class="nav-left"><span class="nav-icon">🤝</span>Agents (1%)</div></a>
     <a href="/admin/support" class="nav-item"><div class="nav-left"><span class="nav-icon">🎧</span>Support Tickets</div></a>
-    
+
     <!-- Admin History Button in Sidebar -->
     <a href="#" onclick="openAdminHistoryModal(event)" class="nav-item">
       <div class="nav-left"><span class="nav-icon">📜</span>History Logs</div>
     </a>
-    
+
     <!-- Admin Sign Out Button positioned clearly at the bottom of the sidebar -->
     <div style="margin-top: 35px; border-top: 1px solid #1d315e; padding-top: 15px;">
       <a href="/admin/logout" class="nav-item" style="background: rgba(239, 83, 103, 0.2); color: #ef5367; border: 1px solid rgba(239, 83, 103, 0.4);">
@@ -125,7 +128,7 @@ button,input,textarea,select{font:inherit}
         🟢 Real-Time Active
       </span>
     </div>
-    
+
     <!-- ቻቶቹ የሚታዩበት ዋናው የውስጥ ሳጥን -->
     <div id="admin-chat-monitor-box" style="height: 220px; overflow-y: auto; background: #07122d; border: 1px solid #263b70; border-radius: 8px; padding: 12px; space-y: 8px; display: flex; flex-direction: column; gap: 8px;">
       <div style="text-align: center; color: #aab7d4; font-size: 11px; margin-top: 80px; font-style: italic;">
@@ -156,7 +159,10 @@ button,input,textarea,select{font:inherit}
   <div class="card">
     <div class="card-title">
       <span>የተጠቃሚዎች ዝርዝር (Users Management)</span>
-      <a href="/admin/users" style="font-size: 11px; color: #3157ff; text-decoration: none;">ሁሉንም ይመልከቱ →</a>
+      <div style="display:flex; gap:12px; align-items:center;">
+        <a href="/admin/agents" style="font-size: 11px; color: #f5ad23; text-decoration: none;">🤝 10 Agents Panel →</a>
+        <a href="/admin/users" style="font-size: 11px; color: #3157ff; text-decoration: none;">ሁሉንም ይመልከቱ →</a>
+      </div>
     </div>
     <div style="overflow-x: auto;">
       <table class="table searchable-table">
@@ -166,6 +172,7 @@ button,input,textarea,select{font:inherit}
                   <th>ስም / Username</th>
                   <th>ኢሜል / ስልክ</th>
                   <th>ስታተስ (Status)</th>
+                  <th>Agent</th>
                   <th>እርምጃ (Action)</th>
               </tr>
           </thead>
@@ -186,17 +193,27 @@ button,input,textarea,select{font:inherit}
                         {% endif %}
                     </td>
                     <td>
+                        {% if user.is_agent %}
+                            <span class="badge bg-purple">{{ user.agent_code or 'AGENT' }}</span>
+                        {% else %}
+                            <span style="color:#8998b6; font-size:10px;">—</span>
+                        {% endif %}
+                    </td>
+                    <td>
                         {% if user.is_suspended %}
                             <button class="btn btn-sm btn-success" onclick="changeStatus('{{ user.id }}', 'active')">አንቃ</button>
                         {% else %}
                             <button class="btn btn-sm btn-danger" onclick="changeStatus('{{ user.id }}', 'suspended')">አግድ</button>
                         {% endif %}
                         <button class="btn btn-sm btn-primary" onclick="viewUserHistory('{{ user.user_id }}')">ታሪክ</button>
+                        {% if not user.is_agent %}
+                            <button class="btn btn-sm btn-gold" onclick="quickMakeAgent('{{ user.user_id }}')">Make Agent</button>
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}
               {% else %}
-                <tr><td colspan="5" style="text-align: center; color: #aab7d4; padding: 20px;">ምንም ተጠቃሚ አልተገኘም።</td></tr>
+                <tr><td colspan="6" style="text-align: center; color: #aab7d4; padding: 20px;">ምንም ተጠቃሚ አልተገኘም።</td></tr>
               {% endif %}
           </tbody>
       </table>
@@ -205,7 +222,7 @@ button,input,textarea,select{font:inherit}
 
   <!-- TABLES SECTION: Pending Deposits & Pending Withdrawals -->
   <div class="tables">
-    
+
     <!-- Pending Deposits Table -->
     <div class="table-card">
       <div class="card-title">Pending Deposits (የተቀማጭ ጥያቄዎች)</div>
@@ -356,7 +373,7 @@ button,input,textarea,select{font:inherit}
       <h3 style="margin:0; font-size:16px; color:#16bde8;">📜 የተጠቃሚ ክፍያ እና ትራንዛክሽን ታሪክ (History Log)</h3>
       <button onclick="closeAdminHistoryModal()" style="background:none; border:none; color:#aab7d4; font-size:18px; cursor:pointer; font-weight:bold;">✕</button>
     </div>
-    
+
     <div style="margin-bottom:12px; display:flex; gap:8px;">
       <input type="text" id="history-search-userid" placeholder="የተጠቃሚ ID ያስገቡ (ለምሳሌ: 09...)" style="flex:1; background:#07122d; border:1px solid #38528d; border-radius:8px; padding:8px 12px; color:#fff; font-size:11px;">
       <button onclick="fetchAdminUserHistory()" class="btn btn-sm btn-primary" style="padding:8px 15px;">ፈልግ</button>
@@ -379,7 +396,6 @@ socket.on('new_chat_message', (data) => {
     const chatMonitorBox = document.getElementById('admin-chat-monitor-box');
     if (!chatMonitorBox) return;
 
-    // የመጀመሪያውን የእንኳን ደህና መጡ ጽሁፍ ማጥፋት (ካለ)
     if (chatMonitorBox.children.length === 1 && chatMonitorBox.children[0].style.fontStyle === 'italic') {
         chatMonitorBox.innerHTML = '';
     }
@@ -402,7 +418,6 @@ socket.on('new_chat_message', (data) => {
     chatMonitorBox.scrollTop = chatMonitorBox.scrollHeight;
 });
 
-// Active Search implementation for all searchable tables
 function searchData(){
   const q = document.getElementById('search').value.toLowerCase().trim();
   document.querySelectorAll('.searchable-table tbody tr').forEach(r => {
@@ -426,6 +441,21 @@ function viewUserHistory(userId) {
   fetchAdminUserHistory();
 }
 
+function quickMakeAgent(userId) {
+  if (!confirm(`ተጠቃሚ ${userId}ን Agent ማድረግ ይፈልጋሉ? (1% ኮሚሽን ይሰጠዋል)`)) return;
+  fetch('/admin/agents/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId, is_agent: true })
+  })
+  .then(res => res.json())
+  .then(data => {
+    alert(data.message || (data.success ? 'ተሳክቷል!' : 'አልተሳካም'));
+    if (data.success) location.reload();
+  })
+  .catch(() => alert('የኔትወርክ ስህተት አጋጥሟል!'));
+}
+
 function fetchAdminUserHistory() {
   const userId = document.getElementById('history-search-userid').value.trim();
   const container = document.getElementById('admin-history-container');
@@ -444,7 +474,7 @@ function fetchAdminUserHistory() {
       data.history.forEach(item => {
         const itemDiv = document.createElement('div');
         itemDiv.style.cssText = "background:#07122d; border:1px solid #263b70; border-radius:8px; padding:10px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; font-size:11px;";
-        
+
         itemDiv.innerHTML = `
           <div>
             <strong style="color:#16bde8; display:block;">${item.type}</strong>
@@ -559,10 +589,6 @@ function handleTxAction(txId, actionType) {
       console.error('Error:', err);
       alert('የኔትወርክ ስህተት አጋጥሟል!');
   });
-}
-
-function handlePasswordResetAccountAction(reqId, actionType) {
-  handlePasswordResetAction(reqId, actionType);
 }
 
 function handlePasswordResetAction(reqId, actionType) {
