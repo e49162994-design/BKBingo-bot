@@ -254,6 +254,10 @@
                     <label class="text-[10px] text-slate-300 font-semibold mb-1 block">የይለፍ ቃል ማረጋገጫ (Confirm Password) *</label>
                     <input type="password" id="reg-confirm-password" placeholder="••••••••" class="w-full bg-slate-900 border border-slate-700/80 rounded-xl p-2.5 text-xs text-white focus:border-purple-500 outline-none">
                 </div>
+                <div>
+                    <label class="text-[10px] text-amber-300 font-semibold mb-1 block">የኤጀንት / ሪፈራል ኮድ (Optional Referral Code)</label>
+                    <input type="text" id="reg-referral" placeholder="ለምሳሌ: AG101 (ካለዎት)" class="w-full bg-slate-900 border border-amber-500/40 rounded-xl p-2.5 text-xs text-amber-200 uppercase focus:border-amber-400 outline-none">
+                </div>
                 <button type="button" onclick="submitRegister()" class="w-full py-3.5 bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-black text-xs rounded-xl shadow-lg cursor-pointer active:scale-95 transition-all">ምዝገባውን አጠናቅ (Sign Up)</button>
             </div>
         </div>
@@ -283,6 +287,11 @@
 
         <button onclick="openWatchLiveScreen()" class="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-purple-300 rounded-2xl font-black text-xs shadow-xl border border-purple-500/30 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95">
             <span class="text-base">👀</span> የቀጥታ ጨዋታውን ተመልከት (Watch Live)
+        </button>
+
+        <!-- Agent Panel (1% Commission) — Shown only when verified as agent -->
+        <button id="agent-panel-btn" onclick="openAgentModal()" class="hidden w-full py-3 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-2xl font-black text-xs shadow-xl border border-emerald-300/40 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95">
+            <span>🤝</span> Agent Panel (1% Commission)
         </button>
 
         <a href="/admin-login" style="text-decoration: none;" class="block w-full">
@@ -344,6 +353,64 @@
         <button onclick="logoutToAuth()" class="w-full py-3 bg-rose-500/20 border border-rose-500/40 text-rose-400 font-black text-xs rounded-2xl cursor-pointer">
             🚪 ዉጣ (Sign Out)
         </button>
+    </div>
+
+    <!-- AGENT PANEL MODAL (1% COMMISSION) -->
+    <div id="agent-modal" class="fixed inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 hidden z-50">
+        <div class="glass-panel text-white rounded-3xl p-5 w-full max-w-md border-2 border-emerald-500 shadow-2xl space-y-3 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center border-b border-slate-700/80 pb-2">
+                <div>
+                    <h3 class="text-sm font-black text-emerald-400">🤝 Agent Panel (1% Commission)</h3>
+                    <p class="text-[10px] text-slate-400">Code: <span id="agent-code-disp" class="text-amber-300 font-bold">—</span></p>
+                </div>
+                <button onclick="closeAgentModal()" class="text-slate-400 hover:text-white font-bold text-base cursor-pointer">✕</button>
+            </div>
+
+            <div class="bg-slate-900/90 border border-slate-700/80 rounded-2xl p-3 space-y-1.5">
+                <div class="text-[10px] text-slate-300 font-bold">የመጋበዣ ሊንክ (Referral Link)</div>
+                <div class="flex gap-2">
+                    <input type="text" id="agent-ref-link" readonly class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-[10px] text-sky-300 outline-none">
+                    <button type="button" onclick="copyAgentLink()" class="px-3 py-2 bg-sky-500 text-slate-950 font-black text-[10px] rounded-xl cursor-pointer">Copy</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 text-center">
+                <div class="bg-slate-900 p-2.5 rounded-2xl border border-slate-800">
+                    <div class="text-[9px] text-slate-400">Players</div>
+                    <div id="agent-players-count" class="text-sm font-black text-white">0</div>
+                </div>
+                <div class="bg-slate-900 p-2.5 rounded-2xl border border-slate-800">
+                    <div class="text-[9px] text-slate-400">Deposits</div>
+                    <div id="agent-total-deposit" class="text-sm font-black text-amber-400">0.00</div>
+                </div>
+                <div class="bg-slate-900 p-2.5 rounded-2xl border border-slate-800">
+                    <div class="text-[9px] text-slate-400">1% Wallet</div>
+                    <div id="agent-wallet-balance" class="text-sm font-black text-emerald-400">0.00</div>
+                </div>
+            </div>
+
+            <div class="bg-slate-900/90 border border-slate-700/80 rounded-2xl p-3 space-y-2">
+                <div class="text-[11px] font-black text-amber-400">💸 የኮሚሽን Withdrawal ጥያቄ</div>
+                <div class="grid grid-cols-2 gap-2">
+                    <select id="agent-wd-method" class="bg-slate-950 border border-slate-800 rounded-xl p-2 text-xs text-white font-bold">
+                        <option value="Telebirr">Telebirr</option>
+                        <option value="CBE">CBE</option>
+                    </select>
+                    <input type="text" id="agent-wd-account" placeholder="ስልክ / አካውንት" class="bg-slate-950 border border-slate-800 rounded-xl p-2 text-xs text-white">
+                </div>
+                <div class="flex gap-2">
+                    <input type="number" id="agent-wd-amount" placeholder="መጠን (ETB)" class="flex-1 bg-slate-950 border border-slate-800 rounded-xl p-2 text-xs text-white">
+                    <button type="button" onclick="submitAgentWithdraw()" class="px-4 py-2 bg-emerald-500 text-slate-950 font-black text-xs rounded-xl cursor-pointer">ላክ</button>
+                </div>
+            </div>
+
+            <div class="space-y-1.5">
+                <div class="text-[11px] font-black text-purple-300">የቅርብ ጊዜ ኮሚሽኖች (Recent Commissions)</div>
+                <div id="agent-commissions-list" class="space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
+                    <div class="text-slate-400 text-center py-3">በመጫን ላይ...</div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- CARTELA SELECTION SCREEN -->
@@ -849,6 +916,127 @@
             return num <= 15 ? 'B' : num <= 30 ? 'I' : num <= 45 ? 'N' : num <= 60 ? 'G' : 'O';
         }
 
+        /* ================= REFERRAL & AGENT CODE CAPTURE (STEP 1) ================= */
+        function extractReferralFromContext(tg) {
+            const urlParams = new URLSearchParams(window.location.search || '');
+            const qRef = (urlParams.get('ref') || urlParams.get('referral_code') || '').trim();
+            if (qRef) {
+                const clean = qRef.replace(/^ref_/i, '').toUpperCase();
+                localStorage.setItem('bk_referral_code', clean);
+                return clean;
+            }
+
+            const startParam = (tg?.initDataUnsafe?.start_param || '').trim();
+            if (startParam.toLowerCase().startsWith('ref_')) {
+                const clean = startParam.slice(4).toUpperCase();
+                localStorage.setItem('bk_referral_code', clean);
+                return clean;
+            }
+
+            return (localStorage.getItem('bk_referral_code') || '').trim().toUpperCase();
+        }
+
+        let detectedReferralCode = '';
+
+        /* ================= AGENT PANEL (1% COMMISSION — STEP 2) ================= */
+        function checkAgentButtonVisibility(uid) {
+            const btn = document.getElementById('agent-panel-btn');
+            if (!btn || !uid) return;
+            fetch('/api/agent/dashboard?user_id=' + encodeURIComponent(uid))
+                .then(r => r.json())
+                .then(d => {
+                    if (d.success && d.is_agent) {
+                        btn.classList.remove('hidden');
+                    } else {
+                        btn.classList.add('hidden');
+                    }
+                })
+                .catch(() => {});
+        }
+
+        function openAgentModal() {
+            const uid = window.userId || localStorage.getItem('bk_user_id');
+            if (!uid) return alert("⚠️ እባክዎ መጀመሪያ ይግቡ (Sign In)!");
+            document.getElementById('agent-modal').classList.remove('hidden');
+            loadAgentDashboard(uid);
+        }
+
+        function closeAgentModal() {
+            document.getElementById('agent-modal').classList.add('hidden');
+        }
+
+        function loadAgentDashboard(uid) {
+            fetch('/api/agent/dashboard?user_id=' + encodeURIComponent(uid))
+                .then(r => r.json())
+                .then(d => {
+                    if (!d.success || !d.is_agent) {
+                        alert(d.message || 'የኤጀንት አካውንት አልተገኘም።');
+                        closeAgentModal();
+                        return;
+                    }
+                    document.getElementById('agent-code-disp').innerText = d.agent_code || '—';
+                    document.getElementById('agent-ref-link').value = d.referral_link || '';
+                    document.getElementById('agent-players-count').innerText = d.players_count || 0;
+                    document.getElementById('agent-total-deposit').innerText = Number(d.total_referred_deposit || 0).toFixed(2) + ' ETB';
+                    document.getElementById('agent-wallet-balance').innerText = Number(d.agent_wallet_balance || 0).toFixed(2) + ' ETB';
+
+                    const listEl = document.getElementById('agent-commissions-list');
+                    if (d.recent_commissions && d.recent_commissions.length > 0) {
+                        listEl.innerHTML = d.recent_commissions.map(c => `
+                            <div class="bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 flex justify-between items-center">
+                                <div>
+                                    <div class="font-bold text-slate-200">Player: ${escapeHtml(c.player_user_id)}</div>
+                                    <div class="text-[9px] text-slate-500">Deposit: ${Number(c.deposit_amount || 0).toFixed(2)} ETB • ${escapeHtml(c.created_at || '')}</div>
+                                </div>
+                                <div class="font-black text-emerald-400">+${Number(c.commission_amount || 0).toFixed(2)} ETB</div>
+                            </div>
+                        `).join('');
+                    } else {
+                        listEl.innerHTML = `<div class="text-slate-400 text-center py-3">እስካሁን የተመዘገበ ኮሚሽን የለም።</div>`;
+                    }
+                })
+                .catch(() => {
+                    document.getElementById('agent-commissions-list').innerHTML = `<div class="text-rose-400 text-center py-3">መረጃ ማምጣት አልተቻለም።</div>`;
+                });
+        }
+
+        function copyAgentLink() {
+            const inp = document.getElementById('agent-ref-link');
+            if (!inp || !inp.value) return;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(inp.value).then(() => alert('✅ የመጋበዣ ሊንኩ ተቀድቷል!'));
+            } else {
+                inp.select();
+                document.execCommand('copy');
+                alert('✅ የመጋበዣ ሊንኩ ተቀድቷል!');
+            }
+        }
+
+        function submitAgentWithdraw() {
+            const uid = window.userId || localStorage.getItem('bk_user_id');
+            const amount = parseFloat(document.getElementById('agent-wd-amount').value);
+            const account = document.getElementById('agent-wd-account').value.trim();
+            const method = document.getElementById('agent-wd-method').value;
+
+            if (!uid) return alert("⚠️ እባክዎ መጀመሪያ ይግቡ!");
+            if (!amount || amount <= 0 || !account) return alert("⚠️ እባክዎ መጠን እና አካውንት ያስገቡ!");
+
+            fetch('/api/agent/withdraw', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user_id: uid, amount, account, method })
+            })
+            .then(r => r.json())
+            .then(d => {
+                alert(d.message || (d.success ? 'ጥያቄው ተልኳል!' : 'አልተሳካም'));
+                if (d.success) {
+                    document.getElementById('agent-wd-amount').value = '';
+                    loadAgentDashboard(uid);
+                }
+            })
+            .catch(() => alert('የኔትወርክ ስህተት አጋጥሟል!'));
+        }
+
         function updateAudioButtonsUI() {
             const btn = document.getElementById('audio-toggle-btn');
             if (btn) {
@@ -1256,6 +1444,12 @@
 
             const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
             const tgUser = tg?.initDataUnsafe?.user;
+            detectedReferralCode = extractReferralFromContext(tg);
+
+            const refInput = document.getElementById('reg-referral');
+            if (refInput && detectedReferralCode && !refInput.value) {
+                refInput.value = detectedReferralCode;
+            }
 
             if (tg) {
                 tg.expand();
@@ -1271,13 +1465,15 @@
 
                 socket.emit('telegram_auto_login', {
                     telegram_user: tgUser,
-                    init_data: tg.initData || ''
+                    init_data: tg.initData || '',
+                    referral_code: detectedReferralCode
                 });
             } else if (userId) {
                 document.getElementById('auth-screen').classList.add('hidden');
                 document.getElementById('menu-dashboard').classList.remove('hidden');
                 socket.emit('get_user_balance', { user_id: userId });
                 socket.emit('get_user_active_cards', { user_id: userId });
+                checkAgentButtonVisibility(userId);
             } else {
                 document.getElementById('menu-dashboard').classList.add('hidden');
                 document.getElementById('auth-screen').classList.remove('hidden');
@@ -1291,16 +1487,19 @@
         socket.on('connect', () => {
             const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
             const tgUser = tg?.initDataUnsafe?.user;
+            detectedReferralCode = extractReferralFromContext(tg);
 
             if (tgUser && tgUser.id && tg.initData) {
                 currentTelegramUser = tgUser;
                 socket.emit('telegram_auto_login', {
                     telegram_user: tgUser,
-                    init_data: tg.initData || ''
+                    init_data: tg.initData || '',
+                    referral_code: detectedReferralCode
                 });
             } else if (userId) {
                 socket.emit('get_user_balance', { user_id: userId });
                 socket.emit('get_user_active_cards', { user_id: userId });
+                checkAgentButtonVisibility(userId);
             }
             initCartelaGrid();
             renderPreviewCards();
@@ -1486,6 +1685,7 @@
             const phone = document.getElementById('reg-phone').value.trim();
             const password = document.getElementById('reg-password').value.trim();
             const confirmPassword = document.getElementById('reg-confirm-password').value.trim();
+            const referralCode = (document.getElementById('reg-referral')?.value || detectedReferralCode || '').trim().toUpperCase();
 
             if (!fname || (!email && !phone) || !password || !confirmPassword) {
                 return alert("⚠️ እባክዎ ሙሉ ስም፣ ኢሜይል ወይም ስልክ ቁጥር እና የይለፍ ቃል ያስገቡ!");
@@ -1504,7 +1704,8 @@
                 username: uname,
                 email: email,
                 phone: phone,
-                password: password
+                password: password,
+                referral_code: referralCode
             });
         }
 
@@ -1532,6 +1733,7 @@
 
                 socket.emit('get_user_balance', { user_id: userId });
                 socket.emit('get_user_active_cards', { user_id: userId });
+                checkAgentButtonVisibility(userId);
             } else {
                 if (isTelegramAutoAuthInProgress) {
                     isTelegramAutoAuthInProgress = false;
@@ -1598,7 +1800,8 @@
             socket.emit('telegram_auto_register', {
                 telegram_user: currentTelegramUser,
                 init_data: tg?.initData || '',
-                identifier: identifier
+                identifier: identifier,
+                referral_code: detectedReferralCode
             });
 
             closeTelegramLinkModal();
@@ -1609,6 +1812,8 @@
             userId = null;
             window.userId = null;
             isTelegramAutoAuthInProgress = false;
+            const agentBtn = document.getElementById('agent-panel-btn');
+            if (agentBtn) agentBtn.classList.add('hidden');
             document.getElementById('menu-dashboard').classList.add('hidden');
             document.getElementById('selection-screen').classList.add('hidden');
             document.getElementById('game-screen').classList.add('hidden');
