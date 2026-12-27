@@ -916,10 +916,10 @@
             return num <= 15 ? 'B' : num <= 30 ? 'I' : num <= 45 ? 'N' : num <= 60 ? 'G' : 'O';
         }
 
-        /* ================= REFERRAL & AGENT CODE CAPTURE (STEP 1) ================= */
+        /* ================= REFERRAL & AGENT CODE CAPTURE ================= */
         function extractReferralFromContext(tg) {
             const urlParams = new URLSearchParams(window.location.search || '');
-            const qRef = (urlParams.get('ref') || urlParams.get('referral_code') || '').trim();
+            const qRef = (urlParams.get('ref') || urlParams.get('referral_code') || urlParams.get('startapp') || '').trim();
             if (qRef) {
                 const clean = qRef.replace(/^ref_/i, '').toUpperCase();
                 localStorage.setItem('bk_referral_code', clean);
@@ -927,8 +927,8 @@
             }
 
             const startParam = (tg?.initDataUnsafe?.start_param || '').trim();
-            if (startParam.toLowerCase().startsWith('ref_')) {
-                const clean = startParam.slice(4).toUpperCase();
+            if (startParam) {
+                const clean = startParam.replace(/^ref_/i, '').toUpperCase();
                 localStorage.setItem('bk_referral_code', clean);
                 return clean;
             }
@@ -938,7 +938,7 @@
 
         let detectedReferralCode = '';
 
-        /* ================= AGENT PANEL (1% COMMISSION — STEP 2) ================= */
+        /* ================= AGENT PANEL (1% COMMISSION) ================= */
         function checkAgentButtonVisibility(uid) {
             const btn = document.getElementById('agent-panel-btn');
             if (!btn || !uid) return;
@@ -976,21 +976,34 @@
                     }
                     document.getElementById('agent-code-disp').innerText = d.agent_code || '—';
                     document.getElementById('agent-ref-link').value = d.referral_link || '';
-                    document.getElementById('agent-players-count').innerText = d.players_count || 0;
-                    document.getElementById('agent-total-deposit').innerText = Number(d.total_referred_deposit || 0).toFixed(2) + ' ETB';
-                    document.getElementById('agent-wallet-balance').innerText = Number(d.agent_wallet_balance || 0).toFixed(2) + ' ETB';
+                    document.getElementById('agent-players-count').innerText = d.referred_players ?? d.players_count ?? 0;
+
+                    const comms = Array.isArray(d.recent_commissions) ? d.recent_commissions : [];
+                    const computedDepositSum = comms.reduce((acc, c) => acc + Number(c.deposit_amount || 0), 0);
+                    const totalDepositVal = d.total_referred_deposit !== undefined
+                        ? d.total_referred_deposit
+                        : computedDepositSum;
+                    document.getElementById('agent-total-deposit').innerText = Number(totalDepositVal || 0).toFixed(2) + ' ETB';
+
+                    const walletVal = d.wallet_balance !== undefined
+                        ? d.wallet_balance
+                        : (d.agent_wallet_balance || 0);
+                    document.getElementById('agent-wallet-balance').innerText = Number(walletVal || 0).toFixed(2) + ' ETB';
 
                     const listEl = document.getElementById('agent-commissions-list');
-                    if (d.recent_commissions && d.recent_commissions.length > 0) {
-                        listEl.innerHTML = d.recent_commissions.map(c => `
-                            <div class="bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 flex justify-between items-center">
-                                <div>
-                                    <div class="font-bold text-slate-200">Player: ${escapeHtml(c.player_user_id)}</div>
-                                    <div class="text-[9px] text-slate-500">Deposit: ${Number(c.deposit_amount || 0).toFixed(2)} ETB • ${escapeHtml(c.created_at || '')}</div>
+                    if (comms.length > 0) {
+                        listEl.innerHTML = comms.map(c => {
+                            const commDate = c.date || c.created_at || '';
+                            return `
+                                <div class="bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 flex justify-between items-center">
+                                    <div>
+                                        <div class="font-bold text-slate-200">Player: ${escapeHtml(c.player_user_id)}</div>
+                                        <div class="text-[9px] text-slate-500">Deposit: ${Number(c.deposit_amount || 0).toFixed(2)} ETB • ${escapeHtml(commDate)}</div>
+                                    </div>
+                                    <div class="font-black text-emerald-400">+${Number(c.commission_amount || 0).toFixed(2)} ETB</div>
                                 </div>
-                                <div class="font-black text-emerald-400">+${Number(c.commission_amount || 0).toFixed(2)} ETB</div>
-                            </div>
-                        `).join('');
+                            `;
+                        }).join('');
                     } else {
                         listEl.innerHTML = `<div class="text-slate-400 text-center py-3">እስካሁን የተመዘገበ ኮሚሽን የለም።</div>`;
                     }
@@ -1466,7 +1479,8 @@
                 socket.emit('telegram_auto_login', {
                     telegram_user: tgUser,
                     init_data: tg.initData || '',
-                    referral_code: detectedReferralCode
+                    referral_code: detectedReferralCode,
+                    start_param: tg?.initDataUnsafe?.start_param || ''
                 });
             } else if (userId) {
                 document.getElementById('auth-screen').classList.add('hidden');
@@ -1494,7 +1508,8 @@
                 socket.emit('telegram_auto_login', {
                     telegram_user: tgUser,
                     init_data: tg.initData || '',
-                    referral_code: detectedReferralCode
+                    referral_code: detectedReferralCode,
+                    start_param: tg?.initDataUnsafe?.start_param || ''
                 });
             } else if (userId) {
                 socket.emit('get_user_balance', { user_id: userId });
