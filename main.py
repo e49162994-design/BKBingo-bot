@@ -495,6 +495,7 @@ def register_telegram_start_referral(tg_id, raw_start_param, full_name=None, use
     return None
 
   agent = resolve_referrer_agent(raw_start_param, player_user_id=tg_id)
+  canonical_ref = agent.user_id if agent else None
   user = User.query.filter_by(user_id=tg_id).first()
 
   if not user:
@@ -510,7 +511,7 @@ def register_telegram_start_referral(tg_id, raw_start_param, full_name=None, use
         is_active=True,
         is_suspended=False,
         kyc_verified=False,
-        referred_by=agent.user_id if agent else None,
+        referred_by=canonical_ref,
     )
     db.session.add(user)
   else:
@@ -518,13 +519,12 @@ def register_telegram_start_referral(tg_id, raw_start_param, full_name=None, use
       user.full_name = full_name
     if username:
       user.username = username
-    # ገና ዲፖዚት ያላደረገ እና referred_by ባዶ ከሆነ ብቻ ያያይዝ
     has_approved_deposit = (
         Deposit.query.filter_by(user_id=tg_id, status='Approved').first()
         is not None
     )
-    if not user.referred_by and agent and not has_approved_deposit:
-      user.referred_by = agent.user_id
+    if not user.referred_by and canonical_ref and not has_approved_deposit:
+      user.referred_by = canonical_ref
 
   db.session.commit()
   return user
@@ -597,7 +597,7 @@ def telegram_bot_webhook():
 
     clean_ref = normalize_referral_code(payload)
     webapp_url = (
-        f'https://wollo.com.et/?ref={clean_ref}'
+        f'https://wollo.com.et/?ref={clean_ref}&startapp=ref_{clean_ref}'
         if clean_ref
         else 'https://wollo.com.et/'
     )
@@ -847,6 +847,7 @@ def handle_telegram_auto_login(data):
   try:
     user = User.query.filter_by(user_id=tg_id).first()
     agent = resolve_referrer_agent(start_param, player_user_id=tg_id)
+    canonical_ref = agent.user_id if agent else None
 
     if not user:
       existing_by_uname = User.query.filter_by(username=username).first()
@@ -856,8 +857,8 @@ def handle_telegram_auto_login(data):
         old_uid = existing_by_uname.user_id
         existing_by_uname.user_id = tg_id
         existing_by_uname.full_name = full_name
-        if not existing_by_uname.referred_by and agent:
-          existing_by_uname.referred_by = agent.user_id
+        if not existing_by_uname.referred_by and canonical_ref:
+          existing_by_uname.referred_by = canonical_ref
         if old_uid and old_uid != tg_id:
           Deposit.query.filter_by(user_id=old_uid).update({'user_id': tg_id})
           Transaction.query.filter_by(user_id=old_uid).update(
@@ -878,7 +879,7 @@ def handle_telegram_auto_login(data):
             is_active=True,
             is_suspended=False,
             kyc_verified=False,
-            referred_by=agent.user_id if agent else None,
+            referred_by=canonical_ref,
         )
         db.session.add(user)
     else:
@@ -890,8 +891,8 @@ def handle_telegram_auto_login(data):
           Deposit.query.filter_by(user_id=tg_id, status='Approved').first()
           is not None
       )
-      if not user.referred_by and agent and not has_approved_deposit:
-        user.referred_by = agent.user_id
+      if not user.referred_by and canonical_ref and not has_approved_deposit:
+        user.referred_by = canonical_ref
 
     db.session.commit()
 
@@ -1076,6 +1077,7 @@ def handle_telegram_auto_register(data):
       return
 
   agent = resolve_referrer_agent(referral_code, player_user_id=tg_id)
+  canonical_ref = agent.user_id if agent else None
   user = User.query.filter_by(user_id=tg_id).first()
 
   if not user:
@@ -1090,7 +1092,7 @@ def handle_telegram_auto_register(data):
         is_active=True,
         is_suspended=False,
         kyc_verified=False,
-        referred_by=agent.user_id if agent else None,
+        referred_by=canonical_ref,
     )
     db.session.add(user)
   else:
@@ -1105,8 +1107,8 @@ def handle_telegram_auto_register(data):
         Deposit.query.filter_by(user_id=tg_id, status='Approved').first()
         is not None
     )
-    if not user.referred_by and agent and not has_approved_deposit:
-      user.referred_by = agent.user_id
+    if not user.referred_by and canonical_ref and not has_approved_deposit:
+      user.referred_by = canonical_ref
 
   db.session.commit()
 
@@ -1763,7 +1765,7 @@ def handle_request_deposit(data):
         status='Approved',
     )
     db.session.add(deposit)
-    db.session.flush()  # deposit.id እንዲፈጠር (ለ AgentCommission.deposit_id)
+    db.session.flush()
 
     tx_record = Transaction(
         user_id=user_id,
@@ -1774,7 +1776,6 @@ def handle_request_deposit(data):
     )
     db.session.add(tx_record)
 
-    # ✅ SMS Forwarder Auto-Deposit ሲጸድቅ ለኤጀንቱ 1% ኮሚሽን መስጠት
     comm = award_agent_commission(deposit.id, user_id, actual_amount)
     db.session.commit()
 
@@ -2381,7 +2382,11 @@ def api_agent_dashboard():
         200,
     )
 
-  referred_count = User.query.filter_by(referred_by=user.user_id).count()
+  ref_filters = [User.referred_by == user.user_id]
+  if user.agent_code:
+    ref_filters.append(func.upper(User.referred_by) == user.agent_code.upper())
+  referred_count = User.query.filter(sa.or_(*ref_filters)).count()
+
   comms = (
       AgentCommission.query.filter_by(agent_user_id=user.user_id)
       .order_by(AgentCommission.id.desc())
@@ -2574,7 +2579,11 @@ def admin_agents():
   agents = User.query.filter_by(is_agent=True).order_by(User.id.desc()).all()
   agent_rows = []
   for ag in agents:
-    players_count = User.query.filter_by(referred_by=ag.user_id).count()
+    ref_filters = [User.referred_by == ag.user_id]
+    if ag.agent_code:
+      ref_filters.append(func.upper(User.referred_by) == ag.agent_code.upper())
+    players_count = User.query.filter(sa.or_(*ref_filters)).count()
+
     total_comm = (
         db.session.query(func.sum(AgentCommission.commission_amount))
         .filter_by(agent_user_id=ag.user_id)
