@@ -25,33 +25,38 @@ button,input,textarea,select{font:inherit}
 .nav-left{display:flex;align-items:center;gap:12px}.nav-icon{width:27px;height:27px;border-radius:8px;display:grid;place-items:center;background:#222e59;font-size:14px}
 .active .nav-icon{background:rgba(255,255,255,.17)}
 .main{margin-left:245px;width:calc(100% - 245px);min-width:0}
-.topbar{height:77px;border-bottom:1px solid #253867;display:flex;align-items:center;justify-content:space-between;padding:0 25px;background:rgba(6,17,43,.82);backdrop-filter:blur(10px);position:sticky;top:0;z-index:10}
+.topbar{height:77px;border-bottom:1px solid #253867;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 25px;background:rgba(6,17,43,.82);backdrop-filter:blur(10px);position:sticky;top:0;z-index:10}
 .top-title{font-size:17px;font-weight:800}.top-title small{display:block;font-size:11px;color:#aebbd6;font-weight:500;margin-top:4px}
-.search{width:300px;height:37px;border:1px solid #38528d;border-radius:22px;background:#0a1738;color:white;padding:0 16px;outline:none;font-size:11px}.search::placeholder{color:#8f9dbc}
+.search{width:300px;max-width:100%;height:37px;border:1px solid #38528d;border-radius:22px;background:#0a1738;color:white;padding:0 16px;outline:none;font-size:11px}.search::placeholder{color:#8f9dbc}
 .content{padding:18px 17px 32px}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}
 .stat{min-height:106px;border-radius:9px;padding:16px;border:1px solid #ffffff16;box-shadow:0 10px 25px #0002}
 .stat.blue{background:linear-gradient(135deg,#284fe2,#3159e9)}.stat.green{background:linear-gradient(135deg,#13a98a,#19a990)}.stat.gold{background:linear-gradient(135deg,#d8900d,#eaa421)}.stat.purple{background:linear-gradient(135deg,#7130c5,#8044dc)}
-.stat label{font-size:11px;font-weight:600;display:block;opacity:.92}.stat h3{font-size:21px;margin:8px 0 0}
+.stat label{font-size:11px;font-weight:600;display:block;opacity:.92}.stat h3{font-size:20px;margin:8px 0 0}
 .card{background:linear-gradient(180deg,#0e1d42,#0b1837);border:1px solid #2a4274;border-radius:9px;box-shadow:0 12px 28px #0002;overflow:hidden;padding:16px;margin-top:16px}
-.card-title{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 0 12px;font-size:14px;font-weight:800;border-bottom:1px solid #1e325d;margin-bottom:12px}
+.card-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:0 0 12px;font-size:14px;font-weight:800;border-bottom:1px solid #1e325d;margin-bottom:12px}
 .form-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .input{flex:1;min-width:220px;height:40px;background:#07122d;border:1px solid #38528d;border-radius:8px;padding:0 12px;color:#fff;font-size:12px;outline:none}
+.input:focus{border-color:#16bde8}
 .table{width:100%;border-collapse:collapse;font-size:11px}
-.table th{color:#8998b6;font-weight:700;text-align:left;padding:9px 10px;border-bottom:1px solid #243961}
+.table th{color:#8998b6;font-weight:700;text-align:left;padding:9px 10px;border-bottom:1px solid #243961;white-space:nowrap}
 .table td{padding:10px;border-bottom:1px solid #1b2d53;color:#dce4f5;vertical-align:middle}
-.btn-sm{padding:6px 10px;font-size:11px;border-radius:6px;cursor:pointer;border:none;font-weight:700}
+.btn-sm{padding:6px 10px;font-size:11px;border-radius:6px;cursor:pointer;border:none;font-weight:700;transition:opacity .15s ease}
+.btn-sm:disabled{opacity:.5;cursor:not-allowed}
 .btn-primary{background:#3157ff;color:#fff}
 .btn-cyan{background:#16bde8;color:#07122d}
 .btn-success{background:#20d49b;color:#07122d}
+.btn-amber{background:#f5ad23;color:#07122d}
 .btn-danger{background:#ef5367;color:#fff}
 .badge{padding:3px 7px;border-radius:5px;font-size:10px;font-weight:800;display:inline-block}
 .bg-purple{background:#9b45ff;color:#fff}
 .bg-warning{background:#f5ad23;color:#07122d}
-.link-box{display:inline-flex;align-items:center;gap:6px;background:#07122d;border:1px solid #283f73;padding:4px 8px;border-radius:6px;font-size:10px;color:#9ec5ff;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.link-stack{display:flex;flex-direction:column;gap:4px}
+.link-row{display:inline-flex;align-items:center;gap:5px}
+.link-box{display:inline-flex;align-items:center;gap:6px;background:#07122d;border:1px solid #283f73;padding:4px 8px;border-radius:6px;font-size:10px;color:#9ec5ff;max-width:225px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .toast{position:fixed;bottom:20px;right:20px;background:#0e1d42;border:1px solid #20d49b;color:#fff;padding:10px 14px;border-radius:8px;font-size:12px;display:none;z-index:200;box-shadow:0 10px 25px rgba(0,0,0,.45)}
 @media(max-width:900px){
-  .sidebar{transform:translateX(-100%)}.main{margin-left:0;width:100%}.grid{grid-template-columns:1fr 1fr}
+  .sidebar{transform:translateX(-100%)}.main{margin-left:0;width:100%}.grid{grid-template-columns:1fr 1fr}.topbar{padding:0 14px}
 }
 </style>
 </head>
@@ -74,7 +79,10 @@ button,input,textarea,select{font:inherit}
 
 <main class="main">
   <header class="topbar">
-    <div class="top-title">Agents &amp; 1% Auto-Deposit Commission<small>Slots used: {{ agents|length }} / {{ max_agents|default(10) }}</small></div>
+    <div class="top-title">
+      Agents &amp; 1% Auto-Deposit Commission
+      <small>Slots used: {{ agents|length }} / {{ max_agents|default(10) }} • Canonical ID &amp; Code Sync</small>
+    </div>
     <input class="search" id="agent-search" placeholder="Search agent code, user_id, name..." oninput="filterAgents()">
   </header>
 
@@ -113,8 +121,8 @@ button,input,textarea,select{font:inherit}
         <span class="badge bg-purple">Max {{ max_agents|default(10) }} Agents</span>
       </div>
       <form class="form-row" onsubmit="makeAgent(event)">
-        <input type="text" id="agent-user-input" class="input" placeholder="የተጠቃሚ user_id (ለምሳሌ: 0911... ወይም Telegram ID) ወይም DB id ያስገቡ" required>
-        <button type="submit" class="btn-sm btn-success" style="height:40px;padding:0 18px;">Make Agent</button>
+        <input type="text" id="agent-user-input" class="input" placeholder="የተጠቃሚ user_id (ለምሳሌ: 0914... ወይም Telegram ID) ወይም DB id ያስገቡ" required>
+        <button type="submit" id="make-agent-btn" class="btn-sm btn-success" style="height:40px;padding:0 18px;">Make Agent</button>
       </form>
     </div>
 
@@ -130,7 +138,7 @@ button,input,textarea,select{font:inherit}
             <tr>
               <th>Agent</th>
               <th>Code</th>
-              <th>Referral Link</th>
+              <th>Referral Links (Bot / Mini App / Web)</th>
               <th>Players</th>
               <th>Total Deposit</th>
               <th>1% Commission</th>
@@ -142,23 +150,36 @@ button,input,textarea,select{font:inherit}
             {% if agents %}
               {% for r in agents %}
                 {% set u = r.user %}
-                {% set ref_link = "https://t.me/" ~ (bot_username or "ETHIOPIANBINGOPRO_bot") ~ "?start=ref_" ~ (u.agent_code or "") %}
-                <tr>
+                {% set code = u.agent_code or "" %}
+                {% set bot_name = bot_username or "ETHIOPIANBINGOPRO_bot" %}
+                {% set bot_link = "https://t.me/" ~ bot_name ~ "?start=ref_" ~ code %}
+                {% set mini_link = "https://t.me/" ~ bot_name ~ "/app?startapp=ref_" ~ code %}
+                {% set web_link = "https://wollo.com.et/?ref=" ~ code %}
+                <tr data-search="{{ (u.full_name or '')|lower }} {{ (u.username or '')|lower }} {{ (u.user_id|string)|lower }} {{ code|lower }}">
                   <td>
                     <strong>{{ u.full_name or u.username or u.user_id }}</strong><br>
                     <span style="color:#8998b6;font-size:10px;">ID: {{ u.user_id }}</span>
                   </td>
-                  <td><span class="badge bg-purple">{{ u.agent_code or '—' }}</span></td>
+                  <td><span class="badge bg-purple">{{ code or '—' }}</span></td>
                   <td>
-                    <span class="link-box" title="{{ ref_link }}">{{ ref_link }}</span>
-                    <button class="btn-sm btn-cyan" onclick="copyText('{{ ref_link }}')">Copy</button>
+                    <div class="link-stack">
+                      <div class="link-row">
+                        <span class="link-box" title="{{ bot_link }}">Bot: {{ bot_link }}</span>
+                        <button type="button" class="btn-sm btn-cyan" data-copy="{{ bot_link }}" onclick="copyFromEl(this)">Copy</button>
+                      </div>
+                      <div class="link-row">
+                        <span class="link-box" title="{{ mini_link }}">App: {{ mini_link }}</span>
+                        <button type="button" class="btn-sm btn-amber" data-copy="{{ mini_link }}" onclick="copyFromEl(this)">App</button>
+                        <button type="button" class="btn-sm btn-primary" data-copy="{{ web_link }}" onclick="copyFromEl(this)">Web</button>
+                      </div>
+                    </div>
                   </td>
-                  <td><strong>{{ r.players_count }}</strong></td>
-                  <td>{{ "%.2f"|format(r.total_vol) }} ETB</td>
-                  <td style="color:#20d49b;font-weight:700;">{{ "%.2f"|format(r.total_comm) }} ETB</td>
+                  <td><strong>{{ r.players_count or 0 }}</strong></td>
+                  <td>{{ "%.2f"|format(r.total_vol or 0.0) }} ETB</td>
+                  <td style="color:#20d49b;font-weight:700;">{{ "%.2f"|format(r.total_comm or 0.0) }} ETB</td>
                   <td style="color:#f5ad23;font-weight:700;">{{ "%.2f"|format(u.agent_wallet_balance or 0.0) }} ETB</td>
                   <td>
-                    <button class="btn-sm btn-danger" onclick="toggleAgent('{{ u.user_id }}', false)">Remove</button>
+                    <button type="button" class="btn-sm btn-danger" data-user-id="{{ u.user_id }}" onclick="removeAgentFromEl(this)">Remove</button>
                   </td>
                 </tr>
               {% endfor %}
@@ -195,13 +216,13 @@ button,input,textarea,select{font:inherit}
                 <tr>
                   <td>#{{ tx.id }}</td>
                   <td>{{ tx.user_id }}</td>
-                  <td style="color:#20d49b;font-weight:700;">{{ "%.2f"|format(tx.amount) }} ETB</td>
+                  <td style="color:#20d49b;font-weight:700;">{{ "%.2f"|format(tx.amount or 0.0) }} ETB</td>
                   <td>{{ tx.method or 'Telebirr' }}</td>
                   <td>{{ tx.account or 'N/A' }}</td>
                   <td>{{ tx.created_at.strftime('%Y-%m-%d %H:%M') if tx.created_at else '—' }}</td>
-                  <td>
-                    <button class="btn-sm btn-success" onclick="agentWithdrawAction({{ tx.id }}, 'approve')">Approve</button>
-                    <button class="btn-sm btn-danger" onclick="agentWithdrawAction({{ tx.id }}, 'reject')">Reject</button>
+                  <td style="white-space:nowrap;">
+                    <button type="button" class="btn-sm btn-success" data-tx-id="{{ tx.id }}" data-action="approve" onclick="agentWithdrawFromEl(this)">Approve</button>
+                    <button type="button" class="btn-sm btn-danger" data-tx-id="{{ tx.id }}" data-action="reject" onclick="agentWithdrawFromEl(this)">Reject</button>
                   </td>
                 </tr>
               {% endfor %}
@@ -219,6 +240,8 @@ button,input,textarea,select{font:inherit}
 <div class="toast" id="toast"></div>
 
 <script>
+let isBusy = false;
+
 function showToast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -228,6 +251,7 @@ function showToast(msg) {
 }
 
 function copyText(text) {
+  if (!text) return;
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(() => showToast('ሊንኩ ተቀድቷል!'));
   } else {
@@ -241,22 +265,38 @@ function copyText(text) {
   }
 }
 
+function copyFromEl(btn) {
+  copyText(btn.getAttribute('data-copy') || '');
+}
+
 function filterAgents() {
   const q = document.getElementById('agent-search').value.toLowerCase().trim();
-  document.querySelectorAll('#agents-table tbody tr').forEach(tr => {
-    tr.style.display = tr.innerText.toLowerCase().includes(q) ? '' : 'none';
+  document.querySelectorAll('#agents-table tbody tr[data-search]').forEach(tr => {
+    const hay = tr.getAttribute('data-search') || tr.innerText.toLowerCase();
+    tr.style.display = (!q || hay.includes(q)) ? '' : 'none';
   });
 }
 
 function makeAgent(e) {
   e.preventDefault();
-  const val = document.getElementById('agent-user-input').value.trim();
+  const inp = document.getElementById('agent-user-input');
+  const val = inp.value.trim();
   if (!val) return;
-  toggleAgent(val, true);
+  toggleAgent(val, true, document.getElementById('make-agent-btn'));
 }
 
-function toggleAgent(userId, makeAg) {
-  if (!makeAg && !confirm(`ኤጀንት ${userId}ን ማስወገድ እርግጠኛ ነዎት?`)) return;
+function removeAgentFromEl(btn) {
+  const uid = btn.getAttribute('data-user-id') || '';
+  if (!uid) return;
+  if (!confirm(`ኤጀንት ${uid}ን ማስወገድ እርግጠኛ ነዎት?`)) return;
+  toggleAgent(uid, false, btn);
+}
+
+function toggleAgent(userId, makeAg, triggerBtn) {
+  if (isBusy) return;
+  isBusy = true;
+  if (triggerBtn) triggerBtn.disabled = true;
+
   fetch('/admin/agents/toggle', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -265,13 +305,34 @@ function toggleAgent(userId, makeAg) {
   .then(r => r.json())
   .then(d => {
     alert(d.message || (d.success ? 'ተሳክቷል!' : 'አልተሳካም'));
-    if (d.success) location.reload();
+    if (d.success) {
+      location.reload();
+    } else {
+      isBusy = false;
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
   })
-  .catch(() => alert('የኔትወርክ ስህተት አጋጥሟል!'));
+  .catch(() => {
+    alert('የኔትወርክ ስህተት አጋጥሟል!');
+    isBusy = false;
+    if (triggerBtn) triggerBtn.disabled = false;
+  });
 }
 
-function agentWithdrawAction(txId, action) {
+function agentWithdrawFromEl(btn) {
+  const txId = btn.getAttribute('data-tx-id');
+  const action = btn.getAttribute('data-action');
+  if (!txId || !action) return;
+  agentWithdrawAction(txId, action, btn);
+}
+
+function agentWithdrawAction(txId, action, triggerBtn) {
+  if (isBusy) return;
   if (!confirm(`ይህንን የኤጀንት ኮሚሽን ጥያቄ (${action}) ማድረግ ይፈልጋሉ?`)) return;
+
+  isBusy = true;
+  if (triggerBtn) triggerBtn.disabled = true;
+
   fetch(`/admin/agent-withdrawal/${txId}/action`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -280,9 +341,18 @@ function agentWithdrawAction(txId, action) {
   .then(r => r.json())
   .then(d => {
     alert(d.message || (d.success ? 'ተሳክቷል!' : 'አልተሳካም'));
-    if (d.success) location.reload();
+    if (d.success) {
+      location.reload();
+    } else {
+      isBusy = false;
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
   })
-  .catch(() => alert('የኔትወርክ ስህተት አጋጥሟል!'));
+  .catch(() => {
+    alert('የኔትወርክ ስህተት አጋጥሟል!');
+    isBusy = false;
+    if (triggerBtn) triggerBtn.disabled = false;
+  });
 }
 </script>
 </body>
